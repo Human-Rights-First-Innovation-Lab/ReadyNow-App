@@ -151,6 +151,13 @@ app/
 
 ### Key Files
 
+- **[Codebase context: onboarding and emergency plans](docs/codebase-context.md)**:
+  Current routing, completion flags, persistence behavior, import/export contracts,
+  and change/test entry points for onboarding and plan work.
+- **[Prototype comparison and implementation impact](docs/prototype-flow-change-analysis.md)**:
+  Redesign flow, affected code, data migration, prototype gaps, and implementation sequence.
+- **[UI migration plan](docs/ui-migration-plan.md)**:
+  Screen mapping, native components, delivery milestones, dependencies, and release criteria.
 - **`app/components/AlertButton.tsx`**: Main emergency alert button with press handling and animations
 - **`app/utils/storage-utils.ts`**: Secure data storage with encryption and chunking
 - **`app/services/nilra-api.ts`**: Legal support API integration
@@ -522,6 +529,9 @@ Coverage is collected from:
 # Run all tests in watch mode
 npm test
 
+# Run the focused legacy-plan and alert compatibility regression checks
+npm run test:compatibility
+
 # Run tests once with coverage
 npm run test:coverage
 
@@ -810,4 +820,3 @@ Join our community of developers creating universal apps.
 
 - [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
 - [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
-  

@@ -1,175 +1,69 @@
 import React, { useRef, useState } from "react";
-import {
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  Text,
-  TextInput,
-  TouchableWithoutFeedback,
-  View,
-} from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { Stack, useRouter, useLocalSearchParams } from "expo-router";
-
-import Button from "./components/Button";
+import { Keyboard } from "react-native";
+import { useRouter, useLocalSearchParams } from "expo-router";
+import { PhoneEntry } from "../components/account/PhoneEntry";
 import { requestSmsCode } from "./utils/auth-service";
 import { formatPhoneNumberForAuth0 } from "./utils/auth-config";
 import { useModal } from "./context/ModalContext";
-import { EnhancedTextInput } from "./components/EnhancedTextInput";
+import { useAppSettings } from "./utils/app-settings";
+import { usePageTranslation } from "./translations";
 
 export default function PhoneAuthScreen() {
   const router = useRouter();
   const { showError } = useModal();
-  const { returnTo } = useLocalSearchParams();
+  const { returnTo } = useLocalSearchParams<{ returnTo?: string | string[] }>();
+  const { settings } = useAppSettings();
+  const { t } = usePageTranslation("createaccount", settings.language);
   const [phoneNumber, setPhoneNumber] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const inputRef = useRef<TextInput>(null);
-
-  const handlePhoneChange = (text: string) => {
-    // Remove any non-digit characters
-    const cleaned = text.replace(/\D/g, "");
-
-    // Limit to 10 digits (US phone number without country code)
-    const truncated = cleaned.substring(0, 10);
-
-    setPhoneNumber(truncated);
-  };
-
-  // Format phone number for display: (xxx)-xxx-xxxx
-  const formatPhoneForDisplay = (phoneDigits: string) => {
-    if (!phoneDigits) return "";
-
-    const match = phoneDigits.match(/^(\d{0,3})(\d{0,3})(\d{0,4})$/);
-    if (!match) return phoneDigits;
-
-    const parts = [match[1], match[2], match[3]].filter(Boolean);
-
-    if (parts.length === 0) return "";
-    if (parts.length === 1) return `(${parts[0]}`;
-    if (parts.length === 2) return `(${parts[0]})-${parts[1]}`;
-    return `(${parts[0]})-${parts[1]}-${parts[2]}`;
-  };
+  const submitting = useRef(false);
 
   const handleContinue = async () => {
-    if (!phoneNumber || phoneNumber.length < 10) {
-      showError("Please enter a valid 10-digit phone number");
+    if (submitting.current) return;
+    if (phoneNumber.length !== 10) {
+      showError(t("errorMessage"));
       return;
     }
 
-    // Dismiss keyboard
-    Keyboard.dismiss();
-
+    submitting.current = true;
     setIsLoading(true);
+    Keyboard.dismiss();
     try {
-      // Apple Review bypass - REMOVE BEFORE PRODUCTION
+      const nextReturnTo = Array.isArray(returnTo) ? returnTo[0] ?? "" : returnTo ?? "";
+      // Preserve the existing reviewer path and its OTP parameters.
       if (phoneNumber === "5555551234") {
-        // Navigate directly to OTP with reviewer bypass
         router.push({
-          pathname: "otp-verification" as any,
-          params: {
-            phoneNumber: "+15555551234",
-            returnTo: returnTo || "",
-            reviewerMode: "true", // Special flag for reviewer
-          },
+          pathname: "/otp-verification",
+          params: { phoneNumber: "+15555551234", returnTo: nextReturnTo, reviewerMode: "true" },
         });
-        setIsLoading(false);
         return;
       }
 
-      // Format phone number to E.164 format for Auth0
-      const formattedNumber = formatPhoneNumberForAuth0(phoneNumber);
-
-      // Request SMS code through Auth0
       await requestSmsCode(phoneNumber);
-
-      // Navigate to OTP input screen, passing both phone number and returnTo parameter
       router.push({
-        pathname: "otp-verification" as any,
-        params: {
-          phoneNumber: formattedNumber,
-          returnTo: returnTo || "",
-        },
+        pathname: "/otp-verification",
+        params: { phoneNumber: formatPhoneNumberForAuth0(phoneNumber), returnTo: nextReturnTo },
       });
     } catch (error) {
       console.error("Error sending OTP:", error);
-      showError("Failed to send verification code. Please try again.");
+      showError(t("errorMessage2"));
     } finally {
+      submitting.current = false;
       setIsLoading(false);
     }
   };
 
   return (
-    <SafeAreaView style={{ flex: 1 }} className="bg-background">
-      <Stack.Screen
-        options={{
-          title: "Phone Verification",
-          headerTitleAlign: "center",
-          headerStyle: {
-            backgroundColor: "#f0f0f2",
-          },
-          headerTintColor: "#5a69cc",
-          headerTitleStyle: {
-            fontWeight: "bold",
-            fontSize: 20,          },
-        }}
-      />
-      <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={{ flex: 1 }}
-          keyboardVerticalOffset={Platform.OS === "ios" ? 100 : 0}
-        >
-          <ScrollView
-            contentContainerStyle={{ flexGrow: 1 }}
-            keyboardShouldPersistTaps="handled"
-          >
-            <View className="flex h-full w-full justify-between bg-white p-4">
-              <View>
-                <Text className="pb-4 text-center text-3xl font-bold text-black">
-                  Verify Your Phone
-                </Text>
-                <Text className="pb-6 text-center text-lg text-black">
-                  We'll send you a verification code to confirm your identity
-                </Text>
-
-                <View className="mt-4">
-                  <Text className="mb-2 text-lg text-black">Phone Number</Text>
-                  <View className="flex-row items-center rounded-lg border border-gray-300">
-                    <EnhancedTextInput
-                      ref={inputRef}
-                      className="flex-1 p-4 text-lg"
-                      placeholder="(555)-123-4567"
-                      keyboardType="phone-pad"
-                      value={formatPhoneForDisplay(phoneNumber)}
-                      onChangeText={handlePhoneChange}
-                      style={{ textAlignVertical: "center" }}
-                      autoFocus
-                      returnKeyType="done"
-                      onSubmitEditing={handleContinue}
-                      doneButtonText="Done"
-                    />
-                  </View>
-                  {phoneNumber.length > 0 && phoneNumber.length < 10 && (
-                    <Text className="mt-1 text-red-500">
-                      Please enter a 10-digit phone number
-                    </Text>
-                  )}
-                </View>
-              </View>
-
-              <View className="mb-8">
-                <Button
-                  text={isLoading ? "Sending..." : "Continue"}
-                  onPress={handleContinue}
-                  style={{ backgroundColor: "#000" }}
-                  disabled={isLoading || phoneNumber.length !== 10}
-                />
-              </View>
-            </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </TouchableWithoutFeedback>
-    </SafeAreaView>
+    <PhoneEntry
+      mode="login"
+      language={settings.language}
+      phoneNumber={phoneNumber}
+      isLoading={isLoading}
+      onPhoneChange={(text) => {
+        if (!submitting.current) setPhoneNumber(text.replace(/\D/g, "").slice(0, 10));
+      }}
+      onContinue={handleContinue}
+      onBack={() => router.back()}
+    />
   );
 }

@@ -1,16 +1,21 @@
 {
     "en": {
         "title": "Account",
-        "enterCode": "Enter Your Access Code",
-        "sentCode": "We've sent a 6-digit code to {phone}",
+        "enterCode": "Enter your access code",
+        "sentCode": "We sent a 6-digit code to {phone}.",
         "requestNewIn": "You can request a new code in {seconds} seconds",
         "requestNewNow": "You can now request a new verification code",
-        "resendCode": "Resend Code",
+        "resendCode": "Resend code",
         "continue": "Continue",
         "verifying": "Verifying...",
         "invalidCode": "Invalid Code",
         "pleaseEnter": "Please enter the 6-digit code",
-        "newCodeSent": "A new verification code has been sent"
+        "newCodeSent": "A new verification code has been sent",
+        "verifyError": "Failed to verify code. Please try again.",
+        "resendError": "Failed to resend code. Please try again.",
+        "digitLabel": "Digit {digit} of 6",
+        "back": "Back",
+        "codeLabel": "6-digit access code"
     },
     "es": {
         "title": "Cuenta",
@@ -23,7 +28,12 @@
         "verifying": "Verificando...",
         "invalidCode": "Código Inválido",
         "pleaseEnter": "Por favor ingresa el código de 6 dígitos",
-        "newCodeSent": "Se ha enviado un nuevo código de verificación"
+        "newCodeSent": "Se ha enviado un nuevo código de verificación",
+        "verifyError": "No se pudo verificar el código. Inténtalo de nuevo.",
+        "resendError": "No se pudo reenviar el código. Inténtalo de nuevo.",
+        "digitLabel": "Dígito {digit} de 6",
+        "back": "Atrás",
+        "codeLabel": "Código de acceso de 6 dígitos"
     },
     "kr": {
         "title": "인증 코드",
@@ -36,7 +46,12 @@
         "verifying": "확인 중...",
         "invalidCode": "잘못된 코드",
         "pleaseEnter": "6자리 코드를 입력해주세요",
-        "newCodeSent": "새 인증 코드가 전송되었습니다"
+        "newCodeSent": "새 인증 코드가 전송되었습니다",
+        "verifyError": "코드를 확인하지 못했습니다. 다시 시도해 주세요.",
+        "resendError": "코드를 다시 보내지 못했습니다. 다시 시도해 주세요.",
+        "digitLabel": "6자리 중 {digit}번째 숫자",
+        "back": "뒤로",
+        "codeLabel": "6자리 접근 코드"
     },
     "fr": {
         "title": "Compte",
@@ -49,7 +64,12 @@
         "verifying": "Vérification...",
         "invalidCode": "Code invalide",
         "pleaseEnter": "Veuillez saisir le code à 6 chiffres",
-        "newCodeSent": "Un nouveau code de vérification a été envoyé"
+        "newCodeSent": "Un nouveau code de vérification a été envoyé",
+        "verifyError": "Impossible de vérifier le code. Veuillez réessayer.",
+        "resendError": "Impossible de renvoyer le code. Veuillez réessayer.",
+        "digitLabel": "Chiffre {digit} sur 6",
+        "back": "Retour",
+        "codeLabel": "Code d’accès à 6 chiffres"
     },
     "ht": {
         "title": "Kont",
@@ -62,7 +82,12 @@
         "verifying": "Ap verifye...",
         "invalidCode": "Kòd ki pa valab",
         "pleaseEnter": "Tanpri antre kòd 6 chif la",
-        "newCodeSent": "Yo voye yon nouvo kòd verifikasyon"
+        "newCodeSent": "Yo voye yon nouvo kòd verifikasyon",
+        "verifyError": "Nou pa t ka verifye kòd la. Tanpri eseye ankò.",
+        "resendError": "Nou pa t ka voye kòd la ankò. Tanpri eseye ankò.",
+        "digitLabel": "Chif {digit} sou 6",
+        "back": "Retounen",
+        "codeLabel": "Kòd aksè ki gen 6 chif"
     },
     "zh": {
         "title": "账户",
@@ -75,7 +100,12 @@
         "verifying": "验证中...",
         "invalidCode": "验证码无效",
         "pleaseEnter": "请输入6位数验证码",
-        "newCodeSent": "新的验证码已发送"
+        "newCodeSent": "新的验证码已发送",
+        "verifyError": "无法验证验证码，请重试。",
+        "resendError": "无法重新发送验证码，请重试。",
+        "digitLabel": "第 {digit} 位，共 6 位",
+        "back": "返回",
+        "codeLabel": "6位数验证码"
     },
     "ar": {
         "title": "الحساب",
@@ -88,7 +118,12 @@
         "verifying": "جاري التحقق...",
         "invalidCode": "رمز غير صحيح",
         "pleaseEnter": "يرجى إدخال الرمز المكون من ٦ أرقام",
-        "newCodeSent": "تم إرسال رمز تحقق جديد"
+        "newCodeSent": "تم إرسال رمز تحقق جديد",
+        "verifyError": "تعذر التحقق من الرمز. يرجى المحاولة مرة أخرى.",
+        "resendError": "تعذر إعادة إرسال الرمز. يرجى المحاولة مرة أخرى.",
+        "digitLabel": "الرقم {digit} من ٦",
+        "back": "رجوع",
+        "codeLabel": "رمز الدخول المكون من ٦ أرقام"
     },
     "dr": {
         "title": "حساب کاربری",
@@ -101,7 +136,12 @@
         "verifying": "در حال تأیید...",
         "invalidCode": "رمز نامعتبر",
         "pleaseEnter": "لطفاً رمز ۶ رقمی را وارد کنید",
-        "newCodeSent": "رمز تأیید جدید ارسال شد"
+        "newCodeSent": "رمز تأیید جدید ارسال شد",
+        "verifyError": "تأیید رمز ناموفق بود. لطفاً دوباره تلاش کنید.",
+        "resendError": "ارسال مجدد رمز ناموفق بود. لطفاً دوباره تلاش کنید.",
+        "digitLabel": "رقم {digit} از ۶",
+        "back": "بازگشت",
+        "codeLabel": "رمز دسترسی ۶ رقمی"
     },
     "ps": {
         "title": "کاربری حساب",
@@ -114,6 +154,11 @@
         "verifying": "تاییدول کیږي...",
         "invalidCode": "ناسم رمز",
         "pleaseEnter": "مهرباني وکړئ ۶ عددي رمز داخل کړئ",
-        "newCodeSent": "نوی تایید رمز ولېږل شو"
+        "newCodeSent": "نوی تایید رمز ولېږل شو",
+        "verifyError": "د رمز تایید ناکام شو. مهرباني وکړئ بیا هڅه وکړئ.",
+        "resendError": "د رمز بیا لېږل ناکام شول. مهرباني وکړئ بیا هڅه وکړئ.",
+        "digitLabel": "له ۶ څخه {digit} شمېره",
+        "back": "شاته",
+        "codeLabel": "۶ عددي د لاسرسي رمز"
     }
 }
