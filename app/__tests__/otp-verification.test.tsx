@@ -1,394 +1,408 @@
-/**
- * OTP Verification Screen Tests
- * 
- * Tests the OTP verification functionality including:
- * - Rendering and UI elements
- * - OTP input and validation
- * - Code verification and navigation
- * - Resend code functionality
- * - Apple reviewer bypass
- * - Accessibility
- */
-
 import React from "react";
-import { render, waitFor, act } from "@testing-library/react-native";
-import OTPVerificationScreen from "../otp-verification";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import * as SecureStore from "expo-secure-store";
+import { StyleSheet } from "react-native";
+import type { TextInput as MockTextInput, TextInputProps as MockTextInputProps } from "react-native";
 
-// Mock expo-router
-const mockPush = jest.fn();
+import OTPVerificationScreen from "../otp-verification";
+import { requestSmsCode, STORAGE_KEYS } from "../utils/auth-service";
+import { hasAnsweredCrashReportingPrompt } from "../utils/crash-reporting";
+import { ensureDeviceCredential } from "../utils/device-credential";
+import type { AppLanguage } from "../utils/app-settings";
+import translations from "../translations/otp-verification.json";
+import { ActionButton } from "../../components/ui/ActionButton";
+
 const mockReplace = jest.fn();
-const mockUseLocalSearchParams = jest.fn();
+const mockBack = jest.fn();
+const mockVerifyCode = jest.fn();
+const mockRefreshAuthStatus = jest.fn();
+const mockShowError = jest.fn();
+const mockShowAlert = jest.fn();
+const mockShowSuccess = jest.fn();
+const mockSetSelection = jest.fn();
+let mockLanguage: AppLanguage = "en";
+let mockParams: { phoneNumber?: string | string[]; returnTo?: string | string[]; reviewerMode?: string | string[] };
 
 jest.mock("expo-router", () => ({
-  useRouter: () => ({
-    push: mockPush,
-    replace: mockReplace,
-  }),
-  useLocalSearchParams: () => mockUseLocalSearchParams(),
-  Stack: {
-    Screen: ({ children, options }: any) => children,
-  },
+  useRouter: () => ({ replace: mockReplace, back: mockBack }),
+  useLocalSearchParams: () => mockParams,
+  Stack: { Screen: () => null },
 }));
-
-// Mock expo-secure-store
-jest.mock("expo-secure-store", () => ({
-  getItemAsync: jest.fn(),
-  setItemAsync: jest.fn(),
-  deleteItemAsync: jest.fn(),
-}));
-
-// Mock auth service
-const mockRequestSmsCode = jest.fn();
+jest.mock("expo-font", () => ({ useFonts: () => [true, null] }));
+jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
+jest.mock("react-native-safe-area-context", () => jest.requireActual("react-native-safe-area-context/jest/mock").default);
+jest.mock("expo-secure-store", () => ({ getItemAsync: jest.fn(), setItemAsync: jest.fn() }));
 jest.mock("../utils/auth-service", () => ({
-  requestSmsCode: mockRequestSmsCode,
+  requestSmsCode: jest.fn(),
   STORAGE_KEYS: {
     AUTH_TOKEN: "auth_token",
     USER_INFO: "user_info",
-    SESSION_TOKEN: "session_token",
     ONBOARDING_COMPLETED: "hasCompletedOnboarding",
     INTENDED_TAB: "intended_tab",
   },
 }));
-
-// Mock use-auth hook
-const mockVerifyCode = jest.fn();
-const mockRefreshAuthStatus = jest.fn();
-jest.mock("../utils/use-auth", () => ({
-  useAuth: () => ({
-    verifyCode: mockVerifyCode,
-    user: null,
-    isLoggedIn: false,
-    refreshAuthStatus: mockRefreshAuthStatus,
-  }),
-}));
-
-// Mock modal context
-const mockShowError = jest.fn();
-const mockShowAlert = jest.fn();
-const mockShowSuccess = jest.fn();
-jest.mock("../context/ModalContext", () => ({
-  useModal: () => ({
-    showError: mockShowError,
-    showAlert: mockShowAlert,
-    showSuccess: mockShowSuccess,
-  }),
-}));
-
-// Mock app settings
-jest.mock("../utils/app-settings", () => ({
-  useAppSettings: () => ({
-    settings: {
-      language: "en",
-    },
-  }),
-}));
-
-// Mock translations
-jest.mock("../translations", () => ({
-  usePageTranslation: () => ({
-    t: (key: string) => {
-      const translations: Record<string, string> = {
-        title: "Verify Code",
-        enterCode: "Enter Verification Code",
-        sentCode: "We sent a code to {phone}",
-        continue: "Continue",
-        verifying: "Verifying...",
-        resendCode: "Resend Code",
-        requestNewIn: "Request new code in {seconds}s",
-        requestNewNow: "Request new code now",
-        newCodeSent: "New code sent!",
-        invalidCode: "Invalid Code",
-        pleaseEnter: "Please enter a 6-digit code",
-      };
-      return translations[key] || key;
-    },
-  }),
-}));
-
-// Mock EnhancedTextInput
+jest.mock("../utils/use-auth", () => ({ useAuth: () => ({ verifyCode: mockVerifyCode, refreshAuthStatus: mockRefreshAuthStatus }) }));
+jest.mock("../context/ModalContext", () => ({ useModal: () => ({ showError: mockShowError, showAlert: mockShowAlert, showSuccess: mockShowSuccess }) }));
+jest.mock("../utils/app-settings", () => ({ useAppSettings: () => ({ settings: { language: mockLanguage } }) }));
+jest.mock("../utils/crash-reporting", () => ({ hasAnsweredCrashReportingPrompt: jest.fn() }));
+jest.mock("../utils/device-credential", () => ({ ensureDeviceCredential: jest.fn() }));
 jest.mock("../components/EnhancedTextInput", () => {
-  const React = require("react");
-  const { TextInput } = require("react-native");
-  
+  const React = jest.requireActual<typeof import("react")>("react");
+  const { TextInput } = jest.requireActual<typeof import("react-native")>("react-native");
   return {
-    EnhancedTextInput: React.forwardRef((props: any, ref: any) => {
-      return <TextInput {...props} ref={ref} testID={`otp-input-${props.testID || "default"}`} />;
+    EnhancedTextInput: React.forwardRef<MockTextInput, MockTextInputProps>(function MockEnhancedTextInput(props, forwardedRef) {
+      const nativeRef = React.useRef<MockTextInput>(null);
+      // Jest's native mock omits RN 0.81's public one-off selection command.
+      React.useImperativeHandle(forwardedRef, () => Object.assign(nativeRef.current!, { setSelection: mockSetSelection }));
+      return <TextInput {...props} ref={nativeRef} />;
     }),
   };
 });
 
-// Mock Button component
-jest.mock("../components/Button", () => {
-  const React = require("react");
-  const { TouchableOpacity, Text } = require("react-native");
-  
-  return function MockButton({ text, onPress, disabled, style }: any) {
-    return (
-      <TouchableOpacity
-        testID="verify-button"
-        onPress={onPress}
-        disabled={disabled}
-        style={style}
-        accessibilityState={{ disabled }}
-      >
-        <Text>{text}</Text>
-      </TouchableOpacity>
-    );
-  };
-});
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
-describe("OTPVerificationScreen", () => {
+function pasteCode(code = "123456") {
+  fireEvent.changeText(screen.getByTestId("otp-code-input"), code);
+}
+
+function codeValues() {
+  return Array.from({ length: 6 }, (_, index) => screen.getByTestId(`otp-digit-${index}`, { includeHiddenElements: true }).props.children || "");
+}
+
+function actionHandler(testID: string): () => void {
+  const action = screen.UNSAFE_getAllByType(ActionButton).find((element) => element.props.testID === testID);
+  if (!action) throw new Error(`Missing action: ${testID}`);
+  return action.props.onPress;
+}
+
+async function submitCode() {
+  pasteCode();
+  await act(async () => { fireEvent.press(screen.getByTestId("verify-button")); });
+}
+
+function expireCooldown() {
+  act(() => { jest.advanceTimersByTime(60_000); });
+}
+
+describe("Account access-code screen and auth routing", () => {
+  let fetchSpy: jest.SpyInstance;
+
   beforeEach(() => {
     jest.clearAllMocks();
     jest.useFakeTimers();
-    
-    // Default mock return values
-    mockUseLocalSearchParams.mockReturnValue({
-      phoneNumber: "+15551234567",
-      returnTo: "",
-      reviewerMode: "false",
-    });
-    
-    (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(null);
-    (SecureStore.setItemAsync as jest.Mock).mockResolvedValue(undefined);
+    mockLanguage = "en";
+    mockParams = { phoneNumber: "+14155550101", returnTo: "", reviewerMode: "false" };
+    mockVerifyCode.mockReset().mockResolvedValue(true);
+    mockRefreshAuthStatus.mockReset().mockResolvedValue(undefined);
+    jest.mocked(SecureStore.getItemAsync).mockReset().mockResolvedValue("true");
+    jest.mocked(SecureStore.setItemAsync).mockReset().mockResolvedValue(undefined);
+    jest.mocked(requestSmsCode).mockReset().mockResolvedValue(true);
+    jest.mocked(ensureDeviceCredential).mockReset().mockResolvedValue(true);
+    jest.mocked(hasAnsweredCrashReportingPrompt).mockReset().mockReturnValue(true);
+    fetchSpy = jest.spyOn(global, "fetch").mockRejectedValue(new Error("Unexpected network request in account tests"));
   });
 
   afterEach(() => {
-    act(() => {
-      jest.runOnlyPendingTimers();
-    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+    jest.clearAllTimers();
     jest.useRealTimers();
   });
 
-  describe("Rendering", () => {
-    it("renders the OTP verification screen correctly", () => {
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      expect(getByText("Enter Verification Code")).toBeTruthy();
-      expect(getByText("We sent a code to +15551234567")).toBeTruthy();
-    });
-
-    it("displays continue button", () => {
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      expect(getByText("Continue")).toBeTruthy();
-    });
-
-    it("displays resend code button", () => {
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      expect(getByText("Resend Code")).toBeTruthy();
-    });
-
-    it("shows phone number in message", () => {
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      expect(getByText("We sent a code to +15551234567")).toBeTruthy();
-    });
+  it("renders the Figma heading, formatted phone, one accessible code input and six visual boxes and disabled actions", () => {
+    render(<OTPVerificationScreen />);
+    expect(screen.getByRole("header", { name: "Enter your access code" })).toBeTruthy();
+    expect(screen.getByText("We sent a 6-digit code to (415) 555-0101.")).toBeTruthy();
+    expect(screen.getByLabelText(translations.en.codeLabel)).toBeTruthy();
+    expect(screen.getAllByTestId(/^otp-box-/, { includeHiddenElements: true })).toHaveLength(6);
+    expect(screen.getByTestId("verify-button")).toBeDisabled();
+    expect(screen.getByTestId("resend-button")).toBeDisabled();
+    expect(mockVerifyCode).not.toHaveBeenCalled();
   });
 
-  describe("Continue Button", () => {
-    it("is disabled initially when OTP is incomplete", () => {
-      const { getByTestId } = render(<OTPVerificationScreen />);
-      
-      const button = getByTestId("verify-button");
-      expect(button.props.accessibilityState.disabled).toBe(true);
-    });
-
-    it("has accessible disabled state", () => {
-      const { getByTestId } = render(<OTPVerificationScreen />);
-      
-      const button = getByTestId("verify-button");
-      expect(button.props.accessibilityState).toHaveProperty("disabled");
-    });
+  it("ignores non-numeric input and enables verification only for six digits", () => {
+    render(<OTPVerificationScreen />);
+    pasteCode("a");
+    expect(codeValues()).toEqual(["", "", "", "", "", ""]);
+    pasteCode("1");
+    pasteCode("12a34");
+    expect(codeValues()).toEqual(["1", "2", "3", "4", "", ""]);
+    expect(screen.getByTestId("verify-button")).toBeDisabled();
+    pasteCode("12a3456");
+    expect(codeValues()).toEqual(["1", "2", "3", "4", "5", "6"]);
+    expect(screen.getByTestId("verify-button")).toBeEnabled();
   });
 
-  describe("OTP Verification - Success Cases", () => {
-    it("navigates to main page after successful verification for returning user", async () => {
-      mockVerifyCode.mockResolvedValue(true);
-      (SecureStore.getItemAsync as jest.Mock).mockResolvedValue("true");
-      
-      const { getByTestId } = render(<OTPVerificationScreen />);
-      const button = getByTestId("verify-button");
-      
-      // Mock entering complete OTP by directly calling the handler
-      await act(async () => {
-        // We can't easily simulate the OTP input, so we'll test the button in enabled state
-        // In a real scenario, the user would have entered 6 digits
-      });
-      
-      // Note: This test documents the expected behavior
-      // Full integration testing would require e2e tests
-      expect(button).toBeTruthy();
-    });
-
-    it("navigates to emergency plan for new user", async () => {
-      mockVerifyCode.mockResolvedValue(true);
-      (SecureStore.getItemAsync as jest.Mock).mockResolvedValue("false");
-      
-      const { getByTestId } = render(<OTPVerificationScreen />);
-      
-      expect(getByTestId("verify-button")).toBeTruthy();
-    });
+  it("accepts an autofilled full code and truncates pasted extra digits", () => {
+    render(<OTPVerificationScreen />);
+    pasteCode("987654321");
+    expect(codeValues()).toEqual(["9", "8", "7", "6", "5", "4"]);
+    expect(screen.getByTestId("otp-code-input").props.autoComplete).toBe("sms-otp");
   });
 
-  describe("OTP Verification - Error Cases", () => {
-    it("shows error when verification fails", async () => {
-      mockVerifyCode.mockRejectedValue(new Error("Invalid code"));
-      
-      const { getByTestId } = render(<OTPVerificationScreen />);
-      
-      expect(getByTestId("verify-button")).toBeTruthy();
-      expect(mockShowError).not.toHaveBeenCalled(); // Not called until button pressed
+  it("preserves fast sequential keyboard events in one native input", () => {
+    render(<OTPVerificationScreen />);
+    const input = screen.getByTestId("otp-code-input");
+    act(() => {
+      fireEvent.press(screen.getByTestId("otp-box-0", { includeHiddenElements: true }));
+      for (const value of ["8", "83", "836", "8366", "83665", "836654"]) fireEvent.changeText(input, value);
     });
+    expect(input.props.value).toBe("836654");
+    expect(codeValues()).toEqual(["8", "3", "6", "6", "5", "4"]);
+    expect(screen.getByTestId("verify-button")).toBeEnabled();
+    expect(input.props.selection).toBeUndefined();
+    expect(mockSetSelection).not.toHaveBeenCalled();
   });
 
-  describe("Resend Code", () => {
-    it("is disabled initially with countdown", () => {
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      expect(getByText("Request new code in 60s")).toBeTruthy();
-    });
-
-    it("shows countdown timer decreasing", () => {
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      expect(getByText("Request new code in 60s")).toBeTruthy();
-      
-      // Fast-forward 30 seconds
-      act(() => {
-        jest.advanceTimersByTime(30000);
-      });
-      
-      expect(getByText("Request new code in 30s")).toBeTruthy();
-    });
-
-    it("enables after countdown completes", async () => {
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      // Fast-forward 60 seconds
-      act(() => {
-        jest.advanceTimersByTime(60000);
-      });
-      
-      await waitFor(() => {
-        expect(getByText("Request new code now")).toBeTruthy();
-      });
-    });
-
-    it("displays resend button", () => {
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      expect(getByText("Resend Code")).toBeTruthy();
-    });
-
-    it("shows resend button after countdown ends", async () => {
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      // Fast-forward 60 seconds to enable resend
-      act(() => {
-        jest.advanceTimersByTime(60000);
-      });
-      
-      await waitFor(() => {
-        expect(getByText("Request new code now")).toBeTruthy();
-        expect(getByText("Resend Code")).toBeTruthy();
-      });
-    });
-
+  it("replaces the complete code on deletion, including trailing and middle digits", () => {
+    render(<OTPVerificationScreen />);
+    pasteCode("123456");
+    pasteCode("12345");
+    expect(codeValues()).toEqual(["1", "2", "3", "4", "5", ""]);
+    pasteCode("1245");
+    expect(codeValues()).toEqual(["1", "2", "4", "5", "", ""]);
+    expect(screen.getByTestId("verify-button")).toBeDisabled();
   });
 
-  describe("Apple Reviewer Bypass", () => {
-    it("accepts reviewer phone number", async () => {
-      mockUseLocalSearchParams.mockReturnValue({
-        phoneNumber: "+15555551234",
-        returnTo: "",
-        reviewerMode: "true",
-      });
-      
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      expect(getByText("We sent a code to +15555551234")).toBeTruthy();
-    });
-
-    it("bypasses normal verification flow for reviewer", async () => {
-      mockUseLocalSearchParams.mockReturnValue({
-        phoneNumber: "+15555551234",
-        returnTo: "",
-        reviewerMode: "true",
-      });
-      
-      const { getByTestId } = render(<OTPVerificationScreen />);
-      
-      // Reviewer mode should be active
-      expect(getByTestId("verify-button")).toBeTruthy();
-    });
+  it("preserves native middle edits without forcing the caret to the end", () => {
+    render(<OTPVerificationScreen />);
+    pasteCode();
+    const input = screen.getByTestId("otp-code-input");
+    fireEvent(input, "selectionChange", { nativeEvent: { selection: { start: 2, end: 3 } } });
+    pasteCode("129456");
+    expect(input.props.value).toBe("129456");
+    expect(input.props.selection).toBeUndefined();
+    fireEvent.press(screen.getByTestId("otp-box-1", { includeHiddenElements: true }));
+    expect(mockSetSelection).toHaveBeenCalledWith(1, 2);
+    expect(input.props.selection).toBeUndefined();
   });
 
-  describe("Return To Parameter", () => {
-    it("handles returnTo parameter for navigation", async () => {
-      mockUseLocalSearchParams.mockReturnValue({
-        phoneNumber: "+15551234567",
-        returnTo: "plan",
-        reviewerMode: "false",
-      });
-      
-      const { getByTestId } = render(<OTPVerificationScreen />);
-      
-      expect(getByTestId("verify-button")).toBeTruthy();
-    });
+  it.each([
+    ["true", "main"],
+    ["false", "/screens/emergency-plan"],
+    [null, "screens/welcome/beforeyoustart1"],
+    ["unexpected", "screens/welcome/beforeyoustart1"],
+  ])("preserves onboarding destination for stored status %s", async (status, destination) => {
+    jest.mocked(SecureStore.getItemAsync).mockResolvedValue(status);
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(mockVerifyCode).toHaveBeenCalledWith("+14155550101", "123456");
+    expect(ensureDeviceCredential).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith(destination);
+    if (status !== "true" && status !== "false") {
+      expect(SecureStore.setItemAsync).toHaveBeenCalledWith(STORAGE_KEYS.ONBOARDING_COMPLETED, "false");
+    } else {
+      expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+    }
   });
 
-  describe("Edge Cases", () => {
-    it("handles different phone number formats", () => {
-      mockUseLocalSearchParams.mockReturnValue({
-        phoneNumber: "5551234567",
-        returnTo: "",
-        reviewerMode: "false",
-      });
-      
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      expect(getByText("We sent a code to 5551234567")).toBeTruthy();
-    });
-
-    it("handles empty returnTo parameter", () => {
-      mockUseLocalSearchParams.mockReturnValue({
-        phoneNumber: "+15551234567",
-        returnTo: "",
-        reviewerMode: "false",
-      });
-      
-      const { getByTestId } = render(<OTPVerificationScreen />);
-      
-      expect(getByTestId("verify-button")).toBeTruthy();
-    });
+  it("preserves Plan reauthentication and writes the intended tab without resetting onboarding", async () => {
+    mockParams.returnTo = "plan";
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith(STORAGE_KEYS.INTENDED_TAB, "plan");
+    expect(SecureStore.getItemAsync).not.toHaveBeenCalled();
+    expect(mockReplace).toHaveBeenCalledWith("main");
   });
 
-  describe("UI Elements", () => {
-    it("displays verification title", () => {
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      expect(getByText("Enter Verification Code")).toBeTruthy();
-    });
+  it.each([
+    ["true", "", "main"],
+    ["false", "", "/screens/emergency-plan"],
+    [null, "", "screens/welcome/beforeyoustart1"],
+    ["false", "plan", "main"],
+  ])("preserves crash consent and next destination (%s, %s)", async (status, returnTo, next) => {
+    jest.mocked(hasAnsweredCrashReportingPrompt).mockReturnValue(false);
+    jest.mocked(SecureStore.getItemAsync).mockResolvedValue(status);
+    mockParams.returnTo = returnTo;
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(mockReplace).toHaveBeenCalledWith({ pathname: "/screens/welcome/crash-reporting", params: { next } });
+  });
 
-    it("has verify button with correct label", () => {
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      expect(getByText("Continue")).toBeTruthy();
-    });
+  it("keeps device credential registration failure from blocking successful login", async () => {
+    jest.mocked(ensureDeviceCredential).mockRejectedValue(new Error("Credential registration unavailable"));
+    const consoleSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      render(<OTPVerificationScreen />);
+      await submitCode();
+      expect(mockReplace).toHaveBeenCalledWith("main");
+      expect(mockShowError).not.toHaveBeenCalled();
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
 
-    it("shows phone number in sent message", () => {
-      mockUseLocalSearchParams.mockReturnValue({
-        phoneNumber: "+19876543210",
-        returnTo: "",
-        reviewerMode: "false",
-      });
-      
-      const { getByText } = render(<OTPVerificationScreen />);
-      
-      expect(getByText("We sent a code to +19876543210")).toBeTruthy();
-    });
+  it.each(["false result", "rejection"])("clears failed verification without navigating (%s)", async (failure) => {
+    if (failure === "rejection") mockVerifyCode.mockRejectedValue(new Error("Verification rejected"));
+    else mockVerifyCode.mockResolvedValue(false);
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(mockShowError).toHaveBeenCalledWith(translations.en.verifyError);
+    expect(codeValues()).toEqual(["", "", "", "", "", ""]);
+    expect(ensureDeviceCredential).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(screen.getByTestId("otp-code-input").props.editable).toBe(true);
+  });
+
+  it("guards duplicate verification synchronously and makes fields read-only while pending", async () => {
+    const pending = deferred<boolean>();
+    mockVerifyCode.mockReturnValue(pending.promise);
+    render(<OTPVerificationScreen />);
+    pasteCode();
+    const submit = actionHandler("verify-button");
+    act(() => { submit(); submit(); });
+    expect(mockVerifyCode).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("otp-code-input").props.editable).toBe(false);
+    expect(screen.getByTestId("verify-button")).toBeDisabled();
+    pasteCode("999999");
+    expect(codeValues()).toEqual(["1", "2", "3", "4", "5", "6"]);
+    fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(mockBack).not.toHaveBeenCalled();
+    await act(async () => { pending.resolve(true); });
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves the existing reviewer account without calling normal OTP verification", async () => {
+    mockParams = { phoneNumber: "+15555551234", reviewerMode: "true" };
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(mockVerifyCode).not.toHaveBeenCalled();
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith(STORAGE_KEYS.AUTH_TOKEN, "reviewer_token");
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith(STORAGE_KEYS.USER_INFO, JSON.stringify({
+      phone: "+15555551234", isAuthenticated: true, userId: "reviewer_user", email: "reviewer@apple.com", name: "Apple Reviewer",
+    }));
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith(STORAGE_KEYS.ONBOARDING_COMPLETED, "false");
+    expect(mockRefreshAuthStatus).toHaveBeenCalledTimes(1);
+    expect(ensureDeviceCredential).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not enable the reviewer path for a different phone", async () => {
+    mockParams.reviewerMode = "true";
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(mockVerifyCode).toHaveBeenCalledWith("+14155550101", "123456");
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+  });
+
+  it("uses a single scalar from array route parameters", async () => {
+    mockParams.phoneNumber = ["+14155550101", "+15555551234"];
+    mockParams.returnTo = ["plan", "untrusted"];
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(mockVerifyCode).toHaveBeenCalledWith("+14155550101", "123456");
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith(STORAGE_KEYS.INTENDED_TAB, "plan");
+  });
+
+  it("counts down for 60 seconds before allowing a resend", () => {
+    render(<OTPVerificationScreen />);
+    act(() => { jest.advanceTimersByTime(30_000); });
+    expect(screen.getByText(translations.en.requestNewIn.replace("{seconds}", "30"))).toBeTruthy();
+    expect(screen.getByTestId("resend-button")).toBeDisabled();
+    act(() => { jest.advanceTimersByTime(30_000); });
+    expect(screen.getByText(translations.en.requestNewNow)).toBeTruthy();
+    expect(screen.getByTestId("resend-button")).toBeEnabled();
+    expect(requestSmsCode).not.toHaveBeenCalled();
+  });
+
+  it("resends the same phone, clears the code, and restarts the cooldown", async () => {
+    render(<OTPVerificationScreen />);
+    pasteCode();
+    expireCooldown();
+    await act(async () => { fireEvent.press(screen.getByTestId("resend-button")); });
+    expect(requestSmsCode).toHaveBeenCalledWith("+14155550101");
+    expect(codeValues()).toEqual(["", "", "", "", "", ""]);
+    expect(screen.getByText(translations.en.requestNewIn.replace("{seconds}", "60"))).toBeTruthy();
+    expect(screen.getByTestId("resend-button")).toBeDisabled();
+    expect(mockShowSuccess).toHaveBeenCalledWith(translations.en.newCodeSent);
+  });
+
+  it("allows a resend retry immediately after a failed request", async () => {
+    jest.mocked(requestSmsCode).mockRejectedValueOnce(new Error("SMS unavailable"));
+    render(<OTPVerificationScreen />);
+    expireCooldown();
+    await act(async () => { fireEvent.press(screen.getByTestId("resend-button")); });
+    expect(mockShowError).toHaveBeenCalledWith(translations.en.resendError);
+    expect(screen.getByTestId("resend-button")).toBeEnabled();
+    await act(async () => { fireEvent.press(screen.getByTestId("resend-button")); });
+    expect(requestSmsCode).toHaveBeenCalledTimes(2);
+    expect(mockShowSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("guards duplicate resends and verification while a resend is pending", async () => {
+    const pending = deferred<boolean>();
+    jest.mocked(requestSmsCode).mockReturnValue(pending.promise);
+    render(<OTPVerificationScreen />);
+    pasteCode();
+    expireCooldown();
+    const resend = actionHandler("resend-button");
+    const verify = actionHandler("verify-button");
+    act(() => { resend(); resend(); verify(); });
+    expect(requestSmsCode).toHaveBeenCalledTimes(1);
+    expect(mockVerifyCode).not.toHaveBeenCalled();
+    expect(screen.getByTestId("otp-code-input").props.editable).toBe(false);
+    await act(async () => { pending.resolve(true); });
+  });
+
+  it("cleans up the mount countdown on unmount", () => {
+    const intervalSpy = jest.spyOn(global, "setInterval");
+    const clearIntervalSpy = jest.spyOn(global, "clearInterval");
+    const { unmount } = render(<OTPVerificationScreen />);
+    const interval = intervalSpy.mock.results[0].value;
+    unmount();
+    expect(clearIntervalSpy).toHaveBeenCalledWith(interval);
+    intervalSpy.mockRestore();
+    clearIntervalSpy.mockRestore();
+  });
+
+  it("cleans up restarted resend timers and ignores a response after unmount", async () => {
+    const pending = deferred<boolean>();
+    jest.mocked(requestSmsCode).mockReturnValue(pending.promise);
+    const intervalSpy = jest.spyOn(global, "setInterval");
+    const clearIntervalSpy = jest.spyOn(global, "clearInterval");
+    const { unmount } = render(<OTPVerificationScreen />);
+    expireCooldown();
+    fireEvent.press(screen.getByTestId("resend-button"));
+    const restartedInterval = intervalSpy.mock.results[intervalSpy.mock.results.length - 1].value;
+    unmount();
+    expect(clearIntervalSpy).toHaveBeenCalledWith(restartedInterval);
+    await act(async () => { pending.resolve(true); });
+    expect(mockShowSuccess).not.toHaveBeenCalled();
+    expect(mockShowError).not.toHaveBeenCalled();
+    intervalSpy.mockRestore();
+    clearIntervalSpy.mockRestore();
+  });
+
+  it("does not navigate after verification completes on an unmounted screen", async () => {
+    const pending = deferred<boolean>();
+    mockVerifyCode.mockReturnValue(pending.promise);
+    const { unmount } = render(<OTPVerificationScreen />);
+    pasteCode();
+    fireEvent.press(screen.getByTestId("verify-button"));
+    unmount();
+    await act(async () => { pending.resolve(true); });
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it("keeps the six digits left to right while translating Arabic labels and errors", async () => {
+    mockLanguage = "ar";
+    mockVerifyCode.mockResolvedValue(false);
+    render(<OTPVerificationScreen />);
+    const firstDigit = screen.getByLabelText(translations.ar.codeLabel);
+    expect(StyleSheet.flatten(firstDigit.props.style)).toMatchObject({ writingDirection: "ltr", textAlign: "left" });
+    let ancestor = firstDigit.parent;
+    while (ancestor && StyleSheet.flatten(ancestor.props.style)?.direction !== "ltr") ancestor = ancestor.parent;
+    expect(StyleSheet.flatten(ancestor?.props.style)).toMatchObject({ direction: "ltr" });
+    await submitCode();
+    expect(mockShowError).toHaveBeenCalledWith(translations.ar.verifyError);
+  });
+
+  it("returns to the phone form using the account back button", () => {
+    render(<OTPVerificationScreen />);
+    fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(mockBack).toHaveBeenCalledTimes(1);
   });
 });

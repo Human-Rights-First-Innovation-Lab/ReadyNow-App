@@ -29,6 +29,11 @@ import defaultMessagesTranslations from "./default-messages.json";
 import planTabTranslations from "./plan-tab.json";
 import secureCopyTranslations from "./secure-copy.json";
 import datePickerTranslations from "./date-picker.json";
+import designKitTranslations from "./design-kit.json";
+import accountFlowTranslations from "./account-flow.json";
+
+type DesignKitTranslations = Record<keyof typeof designKitTranslations.en, string>;
+type AccountFlowTranslations = Record<keyof typeof accountFlowTranslations.en, string>;
 
 // Define a type for welcome page translations
 type WelcomeTranslations = {
@@ -343,6 +348,7 @@ type TopicMessageSetupTranslations = {
 // Define a type for OTP verification page translations
 type OtpVerificationTranslations = {
   title: string;
+  codeLabel: string;
   enterCode: string;
   sentCode: string;
   requestNewIn: string;
@@ -353,6 +359,10 @@ type OtpVerificationTranslations = {
   invalidCode: string;
   pleaseEnter: string;
   newCodeSent: string;
+  verifyError: string;
+  resendError: string;
+  digitLabel: string;
+  back: string;
 };
 
 // Define a type for MessageSetup component translations
@@ -685,6 +695,8 @@ type FeedbackTranslations = {
 
 // Define a type for all translation files
 type TranslationFiles = {
+  "account-flow": Record<AppLanguage, AccountFlowTranslations>;
+  "design-kit": Record<AppLanguage, DesignKitTranslations>;
   welcome: Record<AppLanguage, WelcomeTranslations>;
   about: Record<AppLanguage, AboutTranslations>;
   howitworks: Record<AppLanguage, HowItWorksTranslations>;
@@ -719,6 +731,8 @@ type TranslationFiles = {
 
 // Create a mapping of translation keys for each page
 export type TranslationKeys = {
+  "account-flow": keyof AccountFlowTranslations;
+  "design-kit": keyof DesignKitTranslations;
   welcome: keyof WelcomeTranslations;
   about: keyof AboutTranslations;
   howitworks: keyof HowItWorksTranslations;
@@ -753,6 +767,8 @@ export type TranslationKeys = {
 
 // Define a mapping of pages to their translation files
 const translationFiles: TranslationFiles = {
+  "account-flow": accountFlowTranslations satisfies Record<AppLanguage, AccountFlowTranslations>,
+  "design-kit": designKitTranslations satisfies Record<AppLanguage, DesignKitTranslations>,
   welcome: welcomeTranslations as Record<AppLanguage, WelcomeTranslations>,
   about: aboutTranslations as Record<AppLanguage, AboutTranslations>,
   howitworks: howitworksTranslations as Record<AppLanguage, HowItWorksTranslations>,

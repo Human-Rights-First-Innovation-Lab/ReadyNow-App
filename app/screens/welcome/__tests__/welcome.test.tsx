@@ -1,239 +1,201 @@
 import React from "react";
-import { StyleSheet } from "react-native";
-import { render, fireEvent, waitFor } from "@testing-library/react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import * as SecureStore from "expo-secure-store";
+
+import * as AlertApi from "../../../services/alert-api";
+import * as AppSettings from "../../../utils/app-settings";
+import * as PlanStorage from "../../../utils/storage-utils";
+import * as AuthState from "../../../utils/use-auth";
 import WelcomePage from "../welcome";
 
-// Mock expo-router
 const mockPush = jest.fn();
-const mockReplace = jest.fn();
+const mockUpdateSetting = jest.fn();
 
 jest.mock("expo-router", () => ({
-  useRouter: () => ({
-    push: mockPush,
-    replace: mockReplace,
-  }),
-  Stack: {
-    Screen: ({ children, options }: any) => children,
-  },
+  useRouter: () => ({ push: mockPush }),
+  Stack: { Screen: () => null },
 }));
-
-// Mock react-navigation for shared Button component
-jest.mock("@react-navigation/native", () => ({
-  useNavigation: () => ({
-    navigate: jest.fn(),
-  }),
-}));
-
-// Mock react-native-safe-area-context
-jest.mock("react-native-safe-area-context", () => ({
-  SafeAreaProvider: ({ children }: any) => children,
-  SafeAreaView: ({ children }: any) => children,
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-}));
-
-// Create mock functions first
-const mockUpdateSetting = jest.fn();
-const mockLogAppSettings = jest.fn();
-const mockClearUserData = jest.fn().mockResolvedValue(true);
-
-// Mock app settings
+jest.mock("expo-font", () => ({ useFonts: () => [true, null] }));
+jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
+jest.mock("react-native-safe-area-context", () =>
+  jest.requireActual("react-native-safe-area-context/jest/mock").default
+);
+jest.mock("@react-native-async-storage/async-storage", () =>
+  jest.requireActual("@react-native-async-storage/async-storage/jest/async-storage-mock")
+);
 jest.mock("../../../utils/app-settings", () => ({
   useAppSettings: () => ({
     settings: { language: "en" },
-    get updateSetting() { return mockUpdateSetting; },
+    updateSetting: mockUpdateSetting,
   }),
-  get logAppSettings() { return mockLogAppSettings; },
+  logAppSettings: jest.fn(),
+  saveSetting: jest.fn(),
+  saveAllSettings: jest.fn(),
 }));
-
-// Mock storage utils
+// Language selection is a preference change. These boundaries protect saved
+// plans, credentials, and delivery from the previous destructive reset behavior.
 jest.mock("../../../utils/storage-utils", () => ({
-  get clearUserData() { return mockClearUserData; },
+  clearUserData: jest.fn(),
+  loadEmergencyPlanData: jest.fn(),
+  saveEmergencyPlanData: jest.fn(),
+  resetEmergencyPlanData: jest.fn(),
+}));
+jest.mock("../../../utils/use-auth", () => ({ useAuth: jest.fn() }));
+jest.mock("../../../services/alert-api", () => ({
+  prepareAlert: jest.fn(),
+  stageAlert: jest.fn(),
+  fireAlert: jest.fn(),
+  cancelAlert: jest.fn(),
+}));
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: jest.fn(),
+  setItemAsync: jest.fn(),
+  deleteItemAsync: jest.fn(),
 }));
 
-// Mock translations
-jest.mock("../../../translations", () => ({
-  usePageTranslation: () => ({
-    t: (key: string) => {
-      const translations: Record<string, string> = {
-        selectLanguage: "Select your language",
-        continue: "Continue",
-        languagePlaceholder: "Choose language",
-        englishLabel: "English",
-        spanishLabel: "Español",
-        koreanLabel: "한국어",
-        frenchLabel: "Français",
-        creoleLabel: "Kreyòl",
-        chineseLabel: "中文",
-        arabicLabel: "العربية",
-      };
-      return translations[key] || key;
-    },
-  }),
-}));
+const developmentGlobal = globalThis as typeof globalThis & { __DEV__: boolean };
+const originalDevelopmentMode = developmentGlobal.__DEV__;
 
-// Mock NativePicker component
-jest.mock("../../../components/NativePicker", () => ({
-  NativePicker: ({ items, onValueChange, selectedValue }: any) => {
-    const { View, Text, TouchableOpacity } = jest.requireActual("react-native");
-    
-    return (
-      <View testID="native-picker">
-        {items.map((item: any) => (
-          <TouchableOpacity
-            key={item.value}
-            testID={`picker-option-${item.value}`}
-            onPress={() => onValueChange(item.value)}
-          >
-            <Text>{item.label}</Text>
-          </TouchableOpacity>
-        ))}
-        <Text testID="selected-value">{selectedValue}</Text>
-      </View>
-    );
-  },
-}));
+function openLanguageChoices() {
+  fireEvent.press(screen.getByRole("button", { name: "Language: English" }));
+}
 
-describe("WelcomePage", () => {
+function expectPlanAndAccountUntouched() {
+  for (const boundary of [PlanStorage, AuthState, AlertApi, SecureStore]) {
+    for (const operation of Object.values(boundary)) {
+      if (typeof operation === "function") expect(operation).not.toHaveBeenCalled();
+    }
+  }
+  expect(AppSettings.logAppSettings).not.toHaveBeenCalled();
+  expect(AppSettings.saveSetting).not.toHaveBeenCalled();
+  expect(AppSettings.saveAllSettings).not.toHaveBeenCalled();
+  expect(AsyncStorage.getItem).not.toHaveBeenCalled();
+  expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+  expect(AsyncStorage.removeItem).not.toHaveBeenCalled();
+  expect(AsyncStorage.clear).not.toHaveBeenCalled();
+}
+
+function deferredSave() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+describe("Account welcome entry", () => {
+  let fetchSpy: jest.SpyInstance;
+
   beforeEach(() => {
     jest.clearAllMocks();
+    developmentGlobal.__DEV__ = true;
+    mockUpdateSetting.mockReset().mockResolvedValue(undefined);
+    fetchSpy = jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected welcome network request"));
   });
 
-  describe("Rendering", () => {
-    it("renders the welcome screen correctly", () => {
-      const { getByText, getByTestId } = render(<WelcomePage />);
-      
-      expect(getByText("Select your language")).toBeTruthy();
-      expect(getByText("Continue")).toBeTruthy();
-      expect(getByTestId("native-picker")).toBeTruthy();
-    });
-
-    it("displays all language options", () => {
-      const { getByText } = render(<WelcomePage />);
-      
-      expect(getByText("English")).toBeTruthy();
-      expect(getByText("Español")).toBeTruthy();
-      expect(getByText("한국어")).toBeTruthy();
-      expect(getByText("Français")).toBeTruthy();
-      expect(getByText("Kreyòl")).toBeTruthy();
-      expect(getByText("中文")).toBeTruthy();
-      expect(getByText("العربية")).toBeTruthy();
-    });
-
-    it("shows the selected language as default", () => {
-      const { getByTestId } = render(<WelcomePage />);
-      
-      expect(getByTestId("selected-value")).toHaveTextContent("en");
-    });
+  afterEach(() => {
+    expectPlanAndAccountUntouched();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+    developmentGlobal.__DEV__ = originalDevelopmentMode;
   });
 
-  describe("Language Selection", () => {
-    it("updates language when a new language is selected", async () => {
-      const { getByTestId } = render(<WelcomePage />);
-      
-      const spanishOption = getByTestId("picker-option-es");
-      fireEvent.press(spanishOption);
-      
-      await waitFor(() => {
-        expect(mockClearUserData).toHaveBeenCalled();
-        expect(mockUpdateSetting).toHaveBeenCalledWith("language", "es");
-        expect(mockLogAppSettings).toHaveBeenCalled();
-      });
-    });
+  it("opens a translated language sheet with all nine choices and the current choice selected", () => {
+    render(<WelcomePage />);
+    expect(screen.getByText(/The secure.*emergency alert system for people at risk of detention/)).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+    openLanguageChoices();
 
-    it("clears user data when language is changed", async () => {
-      const { getByTestId } = render(<WelcomePage />);
-      
-      const koreanOption = getByTestId("picker-option-kr");
-      fireEvent.press(koreanOption);
-      
-      await waitFor(() => {
-        expect(mockClearUserData).toHaveBeenCalledTimes(1);
-      });
-    });
-
-    it("updates app settings with selected language", async () => {
-      const { getByTestId } = render(<WelcomePage />);
-      
-      const frenchOption = getByTestId("picker-option-fr");
-      fireEvent.press(frenchOption);
-      
-      await waitFor(() => {
-        expect(mockUpdateSetting).toHaveBeenCalledWith("language", "fr");
-      });
-    });
+    for (const name of ["English", "Spanish", "Korean", "French", "Creole", "Chinese", "Arabic", "Dari", "Pashto"]) {
+      expect(screen.getByRole("radio", { name })).toBeEnabled();
+    }
+    expect(screen.getByRole("radio", { name: "English" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Spanish" })).not.toBeChecked();
+    fireEvent.press(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(mockUpdateSetting).not.toHaveBeenCalled();
   });
 
-  describe("Navigation", () => {
-    it("navigates to about page when Continue button is pressed", async () => {
-      const { getByText } = render(<WelcomePage />);
-      
-      const continueButton = getByText("Continue");
+  it("saves only the language preference when Spanish is selected", async () => {
+    render(<WelcomePage />);
+    openLanguageChoices();
+    fireEvent.press(screen.getByRole("radio", { name: "Spanish" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+    expect(mockUpdateSetting).toHaveBeenCalledTimes(1);
+      expect(mockUpdateSetting).toHaveBeenCalledWith("language", "es", { requirePersistence: true });
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("leaves settings untouched when the current language is selected", () => {
+    render(<WelcomePage />);
+    openLanguageChoices();
+    fireEvent.press(screen.getByRole("radio", { name: "English" }));
+    expect(mockUpdateSetting).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+  });
+
+  it("blocks duplicate changes and Continue until an in-flight language save completes", async () => {
+    const save = deferredSave();
+    mockUpdateSetting.mockReturnValueOnce(save.promise);
+    render(<WelcomePage />);
+    openLanguageChoices();
+    const spanish = screen.getByRole("radio", { name: "Spanish" });
+    const french = screen.getByRole("radio", { name: "French" });
+    const continueButton = screen.getByRole("button", { name: "Continue" });
+
+    // Batch rapid taps before the disabled presentation has committed. The
+    // synchronous guard must prevent a second write or early navigation.
+    act(() => {
+      fireEvent.press(spanish);
+      fireEvent.press(french);
       fireEvent.press(continueButton);
-      
-      // Wait for async navigation (InteractionManager + setTimeout)
-      await waitFor(() => {
-        expect(mockPush).toHaveBeenCalledWith("/screens/welcome/about");
-      }, { timeout: 200 });
     });
+    expect(mockUpdateSetting).toHaveBeenCalledTimes(1);
+    expect(mockUpdateSetting).toHaveBeenCalledWith("language", "es", { requirePersistence: true });
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Language: English" })).toBeDisabled();
+
+    await act(async () => { save.resolve(); await save.promise; });
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(mockPush).toHaveBeenCalledWith("/screens/welcome/about");
   });
 
-  describe("Button Interaction", () => {
-    it("Continue button is clickable", () => {
-      const { getByText } = render(<WelcomePage />);
-      
-      const continueButton = getByText("Continue");
-      
-      // Should not throw error
-      expect(() => fireEvent.press(continueButton)).not.toThrow();
-    });
+  it("shows an inline save error and allows a successful retry", async () => {
+    mockUpdateSetting.mockRejectedValueOnce(new Error("Preference save failed"));
+    render(<WelcomePage />);
+    openLanguageChoices();
+    fireEvent.press(screen.getByRole("radio", { name: "Spanish" }));
 
-    it("Continue button has correct styling", () => {
-      const { getByText } = render(<WelcomePage />);
-      
-      const continueButton = getByText("Continue");
-      expect(continueButton).toBeTruthy();
-      const flattenedStyle = StyleSheet.flatten(continueButton.props.style);
-      expect(flattenedStyle).toEqual(
-        expect.objectContaining({
-          color: "white",
-          fontSize: 16,
-          fontWeight: "600",
-        })
-      );
-    });
+    expect(await screen.findByText("Your language could not be saved. Please try again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    openLanguageChoices();
+    fireEvent.press(screen.getByRole("radio", { name: "Spanish" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+    expect(screen.queryByText("Your language could not be saved. Please try again.")).toBeNull();
+    expect(mockUpdateSetting).toHaveBeenCalledTimes(2);
+    expect(mockUpdateSetting).toHaveBeenNthCalledWith(2, "language", "es", { requirePersistence: true });
   });
 
-  describe("SafeAreaView Configuration", () => {
-    it("renders with correct safe area edges", () => {
-      const { UNSAFE_root } = render(<WelcomePage />);
-      
-      // Check that SafeAreaView is rendered
-      expect(UNSAFE_root).toBeTruthy();
-    });
+  it("continues to the existing onboarding about route without a settings write", () => {
+    render(<WelcomePage />);
+    fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith("/screens/welcome/about");
+    expect(mockUpdateSetting).not.toHaveBeenCalled();
   });
 
-  describe("Accessibility", () => {
-    it("Continue button is accessible", async () => {
-      const { getByText } = render(<WelcomePage />);
-      
-      const continueButton = getByText("Continue");
-      expect(continueButton).toBeTruthy();
-      
-      // Button should be pressable
-      fireEvent.press(continueButton);
-      
-      // Wait for async navigation (InteractionManager + setTimeout)
-      await waitFor(() => {
-        expect(mockPush).toHaveBeenCalled();
-      }, { timeout: 200 });
-    });
-
-    it("language picker is accessible", () => {
-      const { getByTestId } = render(<WelcomePage />);
-      
-      const picker = getByTestId("native-picker");
-      expect(picker).toBeTruthy();
-    });
+  it.each([true, false])("uses the new account flow without a design switch when __DEV__ is %s", development => {
+    developmentGlobal.__DEV__ = development;
+    render(<WelcomePage />);
+    expect(screen.getByText(/The secure.*emergency alert system for people at risk of detention/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Design preview" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith("/screens/welcome/about");
+    expect(mockUpdateSetting).not.toHaveBeenCalled();
   });
 });
-

@@ -9,6 +9,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "test": "jest --watchAll",
+    "test:compatibility": "jest --ci --runInBand --watchAll=false --runTestsByPath app/utils/__tests__/legacy-plan-compatibility.test.ts app/components/__tests__/legacy-plan-alert.test.tsx app/services/__tests__/alert-api.test.ts app/utils/__tests__/device-credential.test.ts app/utils/__tests__/encryption-utils.test.ts app/utils/__tests__/storage-utils.test.ts app/utils/__tests__/emergency-plan-utils.test.ts app/utils/__tests__/fresh-install-reset.test.ts twilio/tests/alert.test.js twilio/tests/alert-status.test.js",
     "test:coverage": "jest --ci --runInBand --forceExit --coverage --coverageReporters=text --coverageReporters=lcov --coverageReporters=json --coverageReporters=html --coverageReporters=text-summary && node scripts/generate-coverage-summary.js",
     "test:e2e": "playwright test",
     "type-check": "tsc --noEmit",
