@@ -336,11 +336,12 @@ describe("legacy plan storage integration", () => {
       }
       const original = new Map(store);
       jest.mocked(SecureStore.setItemAsync).mockClear();
-      expect(await loadEmergencyPlanData()).toEqual({ messages: [] });
+      await expect(loadEmergencyPlanData()).rejects.toMatchObject({ code: "unreadable-plan" });
+      await expect(saveEmergencyPlanData([])).rejects.toMatchObject({ code: "unreadable-plan" });
       expect(store).toEqual(original);
       expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
       expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled();
-      // Returning [] is existing behavior, not a recoverable-error UI contract.
+      // A damaged plan is explicitly unreadable, never an empty editable plan.
       expect(console.error).toHaveBeenCalled();
     }
   );

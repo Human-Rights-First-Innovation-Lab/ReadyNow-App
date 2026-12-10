@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useRouter } from "expo-router";
@@ -8,7 +8,7 @@ import type { MessageData } from "../../components/MessageSetup";
 import {
   loadEmergencyPlanData,
   migrateToNewFormat,
-  saveEmergencyPlanData,
+  mutateEmergencyPlanData,
 } from "../../utils/storage-utils";
 import Button from "../../components/Button";
 import EmergencyPlanBottomNavigation from "../../components/EmergencyPlanBottomNavigation";
@@ -33,6 +33,12 @@ const TOPIC_IDS = {
 export default function ReviewEmergencyPlan() {
   const router = useRouter();
   const [messages, setMessages] = useState<MessageData[]>([]);
+  const pendingEdits = useRef(new Map<string, MessageData>());
+  const finishingRef = useRef(false);
+  const [isFinishing, setIsFinishing] = useState(false);
+  const deletingRef = useRef(false);
+  const deletionFailedRef = useRef(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [legalSupportData, setLegalSupportData] =
@@ -156,16 +162,20 @@ export default function ReviewEmergencyPlan() {
   }, [showErrorModal]);
 
   const handleUpdateMessage = async (updatedMessage: MessageData) => {
+    if (finishingRef.current || loadError) return;
+    const savedMessage = {
+      ...updatedMessage,
+      contacts: updatedMessage.contacts.map((contact) => ({ ...contact })),
+    };
+    pendingEdits.current.set(savedMessage.id, savedMessage);
+    setMessages((currentMessages) => currentMessages.map((message) =>
+      message.id === savedMessage.id ? savedMessage : message
+    ));
     try {
-      const updatedMessages = messages.map((msg) =>
-        msg.id === updatedMessage.id ? updatedMessage : msg
-      );
-
-      setMessages(updatedMessages);
-
-      // Save using the utility function
-      await saveEmergencyPlanData(updatedMessages);
-    } catch (error) {
+      await mutateEmergencyPlanData((latestMessages) => latestMessages.map((message) =>
+        message.id === savedMessage.id ? savedMessage : message
+      ));
+    } catch {
       showErrorModal(t("errorTitle"), t("errorUpdating"));
     }
   };
@@ -177,16 +187,20 @@ export default function ReviewEmergencyPlan() {
   };
 
   const confirmDeleteMessage = async () => {
-    if (!messageToDeleteId) return;
+    if (!messageToDeleteId || finishingRef.current || deletingRef.current || loadError) return;
+    deletingRef.current = true;
+    setIsDeleting(true);
 
     try {
-      const updatedMessages = messages.filter(
-        (msg) => msg.id !== messageToDeleteId
+      const deletedMessageId = messageToDeleteId;
+      await mutateEmergencyPlanData((latestMessages) =>
+        latestMessages.filter((message) => message.id !== deletedMessageId)
       );
-      setMessages(updatedMessages);
-
-      // Save using the utility function
-      await saveEmergencyPlanData(updatedMessages);
+      pendingEdits.current.delete(deletedMessageId);
+      deletionFailedRef.current = false;
+      setMessages((currentMessages) => currentMessages.filter(
+        (message) => message.id !== deletedMessageId
+      ));
 
       // Close the delete modal
       setDeleteModalVisible(false);
@@ -196,8 +210,12 @@ export default function ReviewEmergencyPlan() {
         "[Review] Error deleting message:",
         error instanceof Error ? error.message : String(error)
       );
-      setDeleteModalVisible(false);
+      // Keep the confirmation available to retry or explicitly retain the message.
+      deletionFailedRef.current = true;
       showErrorModal(t("errorTitle"), t("errorDeleting"));
+    } finally {
+      deletingRef.current = false;
+      setIsDeleting(false);
     }
   };
 
@@ -221,7 +239,20 @@ export default function ReviewEmergencyPlan() {
   };
 
   const handleFinish = async () => {
+    if (loading || loadError || finishingRef.current || deletingRef.current) return;
+    if (deletionFailedRef.current) {
+      showErrorModal(t("errorTitle"), t("errorDeleting"));
+      return;
+    }
+    finishingRef.current = true;
+    setIsFinishing(true);
+    const edits = new Map(pendingEdits.current);
     try {
+      // This queued commit also waits behind pending autosaves. Retain edits after
+      // a failed save so Finish can retry, and preserve unrelated concurrent data.
+      await mutateEmergencyPlanData((latestMessages) => latestMessages.map((message) =>
+        edits.get(message.id) ?? message
+      ));
       // Save legal support data if it has been modified
       if (currentLegalSupportData) {
         await SecureStore.setItemAsync(
@@ -241,6 +272,9 @@ export default function ReviewEmergencyPlan() {
         error instanceof Error ? error.message : String(error)
       );
       showErrorModal(t("errorTitle"), t("errorSaving"));
+    } finally {
+      finishingRef.current = false;
+      setIsFinishing(false);
     }
   };
 
@@ -358,6 +392,7 @@ export default function ReviewEmergencyPlan() {
                         <MessageSetup
                           key={message.id}
                           messageData={message}
+                          readOnly={isFinishing}
                           onUpdate={handleUpdateMessage}
                           onDelete={() => handleDeleteMessage(message.id)}
                         />
@@ -426,7 +461,7 @@ export default function ReviewEmergencyPlan() {
             <Button
               text={t("saveAndContinue")}
               onPress={handleFinish}
-              disabled={!hasData}
+              disabled={!hasData || !!loadError || isFinishing || isDeleting}
               style={{
                 backgroundColor: "#6776cc",
                 opacity: hasData ? 1 : 0.5,
@@ -459,6 +494,8 @@ export default function ReviewEmergencyPlan() {
         title={t("deleteMessage")}
         message={t("deleteConfirmation")}
         onClose={() => {
+          if (deletingRef.current) return;
+          deletionFailedRef.current = false;
           setDeleteModalVisible(false);
           setMessageToDeleteId(null);
         }}
@@ -466,6 +503,8 @@ export default function ReviewEmergencyPlan() {
           {
             text: t("cancel"),
             onPress: () => {
+              if (deletingRef.current) return;
+              deletionFailedRef.current = false;
               setDeleteModalVisible(false);
               setMessageToDeleteId(null);
             },

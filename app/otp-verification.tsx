@@ -12,6 +12,11 @@ import { useAppSettings } from "./utils/app-settings";
 import { usePageTranslation } from "./translations";
 import { hasAnsweredCrashReportingPrompt } from "./utils/crash-reporting";
 import { ensureDeviceCredential } from "./utils/device-credential";
+import { resolveStoredPlanEntry } from "../lib/plan/plan-entry-store";
+import { getCurrentBasicPlanAccess, grantBasicPlanReauthentication } from "../lib/plan/basic-plan-access";
+import { BasicPlanSessionError, beginBasicPlanAccessTransition, getBasicPlanSessionGeneration, isBasicPlanAccessTransitionPending } from "../lib/plan/basic-plan-access-fence";
+import type { BasicPlanAccess } from "../lib/plan/owned-basic-plan-store";
+import entryCopy from "./translations/plan-entry.json";
 
 const emptyCode = () => ["", "", "", "", "", ""];
 const singleParam = (value: string | string[] | undefined) => Array.isArray(value) ? value[0] ?? "" : value ?? "";
@@ -31,6 +36,9 @@ export default function OTPVerificationScreen() {
   const [isResending, setIsResending] = useState(false);
   const [countdownSeconds, setCountdownSeconds] = useState(60);
   const pendingRef = useRef(false);
+  const verifiedRef = useRef(false);
+  const verifiedSessionRef = useRef<number | null>(null);
+  const verifiedAccessRef = useRef<BasicPlanAccess | null>(null);
   const mountedRef = useRef(false);
   const countdownRef = useRef(60);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -62,8 +70,18 @@ export default function OTPVerificationScreen() {
 
   const handleCodeChange = (text: string) => {
     if (pendingRef.current) return;
+    if (verifiedRef.current) {
+      verifiedRef.current = false;
+      verifiedSessionRef.current = null;
+      verifiedAccessRef.current = null;
+    }
     const digits = text.replace(/\D/g, "").slice(0, 6);
     setOtp(Array.from({ length: 6 }, (_, index) => digits[index] ?? ""));
+  };
+
+  const assertVerifiedSession = () => {
+    if (!verifiedRef.current || verifiedSessionRef.current === null || isBasicPlanAccessTransitionPending() ||
+        verifiedSessionRef.current !== getBasicPlanSessionGeneration()) throw new BasicPlanSessionError();
   };
 
   const handleVerify = async () => {
@@ -77,49 +95,61 @@ export default function OTPVerificationScreen() {
     Keyboard.dismiss();
     setIsLoading(true);
     try {
-      let success: boolean;
-      // Preserve the existing app-review account contract. The visual preview
-      // uses local state and never enters this authentication path.
-      if (reviewerMode === "true" && phoneNumber === "+15555551234") {
-        success = true;
-        await SecureStore.setItemAsync(STORAGE_KEYS.AUTH_TOKEN, "reviewer_token");
-        await SecureStore.setItemAsync(STORAGE_KEYS.USER_INFO, JSON.stringify({
-          phone: "+15555551234",
-          isAuthenticated: true,
-          userId: "reviewer_user",
-          email: "reviewer@apple.com",
-          name: "Apple Reviewer",
-        }));
-        await SecureStore.setItemAsync(STORAGE_KEYS.ONBOARDING_COMPLETED, "false");
-        await refreshAuthStatus();
-      } else {
-        success = await verifyCode(phoneNumber, otpCode);
-      }
-      if (!success) throw new Error("Failed to verify code");
-
-      // Register the alert credential while connected, without blocking login
-      // if registration fails. The existing alert path can heal this later.
-      try {
-        await ensureDeviceCredential();
-      } catch (error) {
-        console.error("Could not register alert credential:", error instanceof Error ? error.message : String(error));
-      }
-
-      let destination: "main" | "/screens/emergency-plan" | "screens/welcome/beforeyoustart1";
-      if (returnTo === "plan") {
-        await SecureStore.setItemAsync(STORAGE_KEYS.INTENDED_TAB, "plan");
-        destination = "main";
-      } else {
-        const onboardingStatus = await SecureStore.getItemAsync(STORAGE_KEYS.ONBOARDING_COMPLETED);
-        if (onboardingStatus === "false") {
-          destination = "/screens/emergency-plan";
-        } else if (onboardingStatus === "true") {
-          destination = "main";
+      if (verifiedRef.current) assertVerifiedSession();
+      if (!verifiedRef.current) {
+        let success: boolean;
+        // Preserve the existing app-review account contract. The visual preview
+        // uses local state and never enters this authentication path.
+        if (reviewerMode === "true" && phoneNumber === "+15555551234") {
+          success = true;
+          const endTransition = beginBasicPlanAccessTransition();
+          try {
+            await SecureStore.setItemAsync(STORAGE_KEYS.AUTH_TOKEN, "reviewer_token");
+            await SecureStore.setItemAsync(STORAGE_KEYS.USER_INFO, JSON.stringify({
+              phone: "+15555551234",
+              isAuthenticated: true,
+              userId: "reviewer_user",
+              email: "reviewer@apple.com",
+              name: "Apple Reviewer",
+            }));
+            await SecureStore.setItemAsync(STORAGE_KEYS.ONBOARDING_COMPLETED, "false");
+          } finally { endTransition(); }
+          await refreshAuthStatus();
         } else {
-          await SecureStore.setItemAsync(STORAGE_KEYS.ONBOARDING_COMPLETED, "false");
-          destination = "screens/welcome/beforeyoustart1";
+          success = await verifyCode(phoneNumber, otpCode);
+        }
+        if (!success) throw new Error("Failed to verify code");
+        verifiedSessionRef.current = getBasicPlanSessionGeneration();
+        if (isBasicPlanAccessTransitionPending()) throw new BasicPlanSessionError();
+        verifiedRef.current = true;
+        if (returnTo === "basic-plan") {
+          // Capture the account that completed this OTP, before any unrelated
+          // network work. A later retry cannot grant a different account.
+          try { verifiedAccessRef.current = await getCurrentBasicPlanAccess(); }
+          catch { verifiedAccessRef.current = null; }
+          assertVerifiedSession();
+        }
+
+        // Register the alert credential while connected, without blocking login
+        // if registration fails. The existing alert path can heal this later.
+        try {
+          await ensureDeviceCredential();
+        } catch (error) {
+          console.error("Could not register alert credential:", error instanceof Error ? error.message : String(error));
         }
       }
+
+      assertVerifiedSession();
+      if (returnTo === "basic-plan") {
+        const access = verifiedAccessRef.current;
+        if (access) grantBasicPlanReauthentication(access);
+      }
+      const destination = await resolveStoredPlanEntry({
+        authenticated: true,
+        returnToPlan: returnTo === "plan",
+        returnToBasicPlan: returnTo === "basic-plan",
+      });
+      assertVerifiedSession();
       if (!mountedRef.current) return;
       if (!hasAnsweredCrashReportingPrompt()) {
         router.replace({
@@ -131,8 +161,11 @@ export default function OTPVerificationScreen() {
       }
     } catch {
       if (mountedRef.current) {
-        showError(t("verifyError"));
-        setOtp(emptyCode());
+        if (verifiedRef.current) showError((entryCopy[settings.language] ?? entryCopy.en).error);
+        else {
+          showError(t("verifyError"));
+          setOtp(emptyCode());
+        }
       }
     } finally {
       pendingRef.current = false;
@@ -144,6 +177,9 @@ export default function OTPVerificationScreen() {
     if (pendingRef.current || countdownRef.current > 0) return;
     pendingRef.current = true;
     setIsResending(true);
+    verifiedRef.current = false;
+    verifiedSessionRef.current = null;
+    verifiedAccessRef.current = null;
     setOtp(emptyCode());
     startCountdown();
     try {

@@ -1,21 +1,17 @@
 import * as SecureStore from "expo-secure-store";
-import { Alert, Platform } from "react-native";
-import { transformToNewFormat, transformToOldFormat } from "./emergency-plan-utils";
-import type { EmergencyPlanData } from "./emergency-plan-utils";
 import type { MessageData } from "../components/MessageSetup";
 import { encryptData, decryptData, isAeadCiphertext, wipeSensitiveData } from "./encryption-utils";
 
+import { runBasicPlanRecordTransaction } from "../../lib/plan/basic-plan-record-storage";
+import {
+  parseSavedPlanDocument, readSavedPlanMessages, replaceSavedPlanMessages,
+  selectSavedPlanPartition,
+} from "../../lib/plan/saved-plan-document";
+import type { SavedPlanDocument } from "../../lib/plan/saved-plan-document";
+import { readSavedPlanRecord, writeSavedPlanRecord } from "../../lib/plan/saved-plan-record";
+
 // Key for storing user data
 export const USER_DATA_KEY = "user_data";
-
-// Debug helper function to show alerts in production
-const debugAlert = (title: string, message: string) => {
-  Alert.alert(
-    `DEBUG: ${title}`,
-    message,
-    [{ text: "OK" }]
-  );
-};
 
 // Load sample data into SecureStore
 export const loadSampleData = async (sampleData: unknown): Promise<boolean> => {
@@ -81,433 +77,256 @@ export const clearUserData = async (): Promise<boolean> => {
 };
 
 export const clearAdditionalLegalHelp = async (): Promise<boolean> => {
-  try {
-    await SecureStore.deleteItemAsync("additionalLegalHelp");
-    return true;
-  } catch (error) {
-    console.error("Error clearing additional legal help data :", error);
-    return false;
-  }
-};
-
-
-const EMERGENCY_DATA_KEY = "emergency_plan_data";
-const EMERGENCY_DATA_CHUNK_PREFIX = "emergency_data_chunk_";
-const EMERGENCY_DATA_CHUNK_COUNT = "emergency_data_chunk_count";
-const USER_PHONE_KEY = "user_phone_number";
-
-/**
- * Partition key used when the user has not given us a phone number yet.
- *
- * Emergency plan records are keyed by phone number. Before this constant
- * existed the code substituted a hardcoded real, dialable NYC number
- * belonging to someone with no connection to this app, and wrote it to
- * USER_PHONE_KEY as though the user had entered it. AlertButton reads that
- * same key and passes it to sendIntakeToNilra, so the placeholder could be
- * transmitted to the legal intake API as the user's contact number: a
- * stranger's number attached to somebody else's immigration emergency, and a
- * responder left with no way to call the person who actually needs help.
- *
- * This is a storage partition key and nothing else. It is deliberately not a
- * valid phone number so it can never be dialled, sent onward, or mistaken for
- * one, and it is never written to USER_PHONE_KEY.
- */
-export const UNASSIGNED_PLAN_KEY = "__unassigned__";
-const DATA_FORMAT_VERSION_KEY = "emergency_data_format_version";
-
-/**
- * Emergency plan storage format versions.
- *
- *   1 (absent) - legacy plain JSON, unversioned
- *   2          - single-record XOR ciphertext        (read-only, migrated on load)
- *   3          - UNENCRYPTED fallback, now retired   (read-only, migrated on load)
- *   4          - chunked XOR ciphertext              (read-only, migrated on load)
- *   5          - chunked XChaCha20-Poly1305 (AEAD)   <- current, the only format written
- *
- * Versions 2-4 are read so existing installs keep their data, but nothing writes
- * them any more. Anything loaded in an older format is re-saved as version 5.
- */
-const FORMAT_AEAD = "5";
-const FORMAT_XOR_CHUNKED = "4";
-const FORMAT_PLAINTEXT_RETIRED = "3";
-const FORMAT_XOR_SINGLE = "2";
-
-// Maximum size per chunk (2000 bytes is safe, leaving room for overhead)
-const MAX_CHUNK_SIZE = 1800;
-
-// Helper function to split a string into chunks of specified size
-const chunkString = (str: string, size: number): string[] => {
-  const chunks = [];
-  for (let i = 0; i < str.length; i += size) {
-    chunks.push(str.substring(i, i + size));
-  }
-  return chunks;
-};
-
-// Remove any chunk records left over from a previous save
-const clearExistingChunks = async (): Promise<void> => {
-  const chunkCountStr = await SecureStore.getItemAsync(EMERGENCY_DATA_CHUNK_COUNT);
-  if (!chunkCountStr) return;
-
-  const chunkCount = parseInt(chunkCountStr, 10);
-  if (isNaN(chunkCount)) return;
-
-  for (let i = 0; i < chunkCount; i++) {
-    await SecureStore.deleteItemAsync(`${EMERGENCY_DATA_CHUNK_PREFIX}${i}`);
-  }
-  await SecureStore.deleteItemAsync(EMERGENCY_DATA_CHUNK_COUNT);
-};
-
-/**
- * Persist an already-encrypted record, chunking it if it exceeds SecureStore's
- * practical per-item limit.
- *
- * The format version is written last, on purpose: if any write fails partway
- * through, the stored version tag still describes whatever was there before
- * rather than advertising a record that was never completed.
- */
-const writeEmergencyRecord = async (encryptedData: string): Promise<void> => {
-  await clearExistingChunks();
-
-  if (encryptedData.length > MAX_CHUNK_SIZE) {
-    await SecureStore.deleteItemAsync(EMERGENCY_DATA_KEY);
-
-    const chunks = chunkString(encryptedData, MAX_CHUNK_SIZE);
-    for (let i = 0; i < chunks.length; i++) {
-      await SecureStore.setItemAsync(`${EMERGENCY_DATA_CHUNK_PREFIX}${i}`, chunks[i]);
-    }
-    await SecureStore.setItemAsync(EMERGENCY_DATA_CHUNK_COUNT, chunks.length.toString());
-  } else {
-    await SecureStore.setItemAsync(EMERGENCY_DATA_KEY, encryptedData);
-  }
-
-  await SecureStore.setItemAsync(DATA_FORMAT_VERSION_KEY, FORMAT_AEAD);
-};
-
-// Save emergency plan data in the new format
-export const saveEmergencyPlanData = async (
-  data: { messages: MessageData[] } | MessageData[],
-  userPhoneNumber?: string
-): Promise<void> => {
-  // Declare this outside try/catch so it's accessible in the catch block
-  let newFormatData: EmergencyPlanData = {};
-  
-  try {
-    // Get user's phone number
-    let phoneNumber = userPhoneNumber;
-    if (!phoneNumber) {
-      const storedPhoneNumber = await SecureStore.getItemAsync(USER_PHONE_KEY);
-      phoneNumber = storedPhoneNumber ?? undefined;
-    }
-    
-    // Still no phone number: partition the record under a sentinel rather
-    // than inventing one. Nothing is written to USER_PHONE_KEY, so the alert
-    // path continues to report "no phone number" instead of a fabricated one.
-    if (!phoneNumber) {
-      phoneNumber = UNASSIGNED_PLAN_KEY;
-    }
-    
-    // Handle both object with messages property and direct array of messages
-    let messages: MessageData[];
-    if (Array.isArray(data)) {
-      messages = data;
-    } else {
-      messages = Array.isArray(data.messages) ? data.messages : [];
-    }
-    
-    // Transform to new format
-    const oldFormatData = { messages };
-    newFormatData = transformToNewFormat(oldFormatData, phoneNumber);
-    
-    const jsonData = JSON.stringify(newFormatData);
-
-    // Encrypt first. If this throws, nothing is written and the error propagates
-    // to the caller. There is deliberately no unencrypted fallback: emergency
-    // plans contain A-numbers, dates of birth and contact details, and silently
-    // downgrading them to plaintext is worse than failing the save outright.
-    const encryptedData = await encryptData(jsonData);
-
-    await writeEmergencyRecord(encryptedData);
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    const dataSize = JSON.stringify(newFormatData).length;
-    const debugInfo = `
-Platform: ${Platform.OS}
-Version: ${Platform.Version}
-Production: ${!__DEV__}
-Data size: ${dataSize} bytes
-Error: ${errorMessage}
-    `;
-
-    console.error(
-      "Error saving emergency plan data:",
-      errorMessage,
-      error instanceof Error ? error.stack : "No stack trace"
-    );
-    
-    // Development only - this dialog exposes build details and is not something
-    // users should ever see in a shipped build.
-    if (__DEV__) {
-      debugAlert("Save Error", debugInfo);
-    }
-
-    throw error;
-  }
-};
-
-// Load emergency plan data, handling both old and new formats
-/**
- * Read the stored record, reassembling chunks when present.
- *
- * Returns null if any chunk is missing. The previous implementation skipped
- * absent chunks and joined what remained, which produced a silently truncated
- * payload; with authenticated encryption that would surface as a confusing
- * decrypt failure, so an incomplete record is now reported as absent.
- */
-const readEmergencyRecord = async (): Promise<string | null> => {
-  const chunkCountStr = await SecureStore.getItemAsync(EMERGENCY_DATA_CHUNK_COUNT);
-
-  if (chunkCountStr) {
-    const chunkCount = parseInt(chunkCountStr, 10);
-    if (isNaN(chunkCount) || chunkCount <= 0) return null;
-
-    const chunks: string[] = [];
-    for (let i = 0; i < chunkCount; i++) {
-      const chunk = await SecureStore.getItemAsync(`${EMERGENCY_DATA_CHUNK_PREFIX}${i}`);
-      if (chunk === null) {
-        console.error(
-          `Missing chunk ${i} of ${chunkCount} - stored emergency plan is incomplete`
-        );
-        return null;
-      }
-      chunks.push(chunk);
-    }
-    return chunks.join("");
-  }
-
-  return await SecureStore.getItemAsync(EMERGENCY_DATA_KEY);
-};
-
-/**
- * Normalize topic names and, when needed, rewrite the record.
- *
- * `needsUpgrade` is set when the data was read from a retired format (XOR
- * ciphertext or the old unencrypted fallback). Re-saving routes through
- * saveEmergencyPlanData, so the record comes back as encrypted format 5.
- */
-const finalizeLoadedMessages = async (
-  messages: MessageData[],
-  needsUpgrade: boolean
-): Promise<{ messages: MessageData[] }> => {
-  if (!messages || messages.length === 0) {
-    return { messages: messages || [] };
-  }
-
-  const normalizedMessages = messages.map((message) => {
-    const updatedMessage = { ...message };
-
-    // Handle Legal Support translations
-    if (
-      message.topic.includes("법적지원") || // Korean
-      message.topic.includes("Apoyo Legal") || // Spanish
-      (message.topic.toLowerCase().includes("legal") &&
-        message.topic !== "Legal Support")
-    ) {
-      updatedMessage.topic = "Legal Support";
-    }
-
-    return updatedMessage;
-  });
-
-  const topicsChanged =
-    JSON.stringify(messages) !== JSON.stringify(normalizedMessages);
-
-  if (topicsChanged || needsUpgrade) {
-    await saveEmergencyPlanData(normalizedMessages).catch((err) => {
-      console.error("Error re-saving emergency plan data after load:", err);
-    });
-  }
-
-  return { messages: normalizedMessages };
-};
-
-// Load emergency plan data, reading retired formats so existing installs keep
-// their data. Anything not already in format 5 is re-encrypted on load.
-export const loadEmergencyPlanData = async (): Promise<{ messages: MessageData[] }> => {
-  try {
-    const formatVersion = await SecureStore.getItemAsync(DATA_FORMAT_VERSION_KEY);
-    const storedRecord = await readEmergencyRecord();
-
-    if (!storedRecord) return { messages: [] };
-
-    let newFormatData: EmergencyPlanData;
-    let needsUpgrade = false;
-
-    if (formatVersion === FORMAT_PLAINTEXT_RETIRED) {
-      // Retired unencrypted fallback. Read it so the user does not lose their
-      // plan, then re-save so it is stored encrypted.
-      newFormatData = JSON.parse(storedRecord) as EmergencyPlanData;
-      needsUpgrade = true;
-    } else if (
-      formatVersion === FORMAT_AEAD ||
-      formatVersion === FORMAT_XOR_CHUNKED ||
-      formatVersion === FORMAT_XOR_SINGLE
-    ) {
-      // decryptData distinguishes AEAD from legacy XOR by inspecting the record
-      const decryptedData = await decryptData(storedRecord);
-      newFormatData = JSON.parse(decryptedData) as EmergencyPlanData;
-      needsUpgrade = !isAeadCiphertext(storedRecord);
-    } else {
-      // Unversioned legacy data: plain JSON in the pre-phone-keyed shape
-      const oldFormatData = JSON.parse(storedRecord) as { messages: MessageData[] };
-      return await finalizeLoadedMessages(oldFormatData.messages ?? [], true);
-    }
-
-    const phoneNumber =
-      (await SecureStore.getItemAsync(USER_PHONE_KEY)) ??
-      Object.keys(newFormatData)[0];
-
-    if (!phoneNumber || !newFormatData[phoneNumber]) {
-      return { messages: [] };
-    }
-
-    const oldFormatData = transformToOldFormat(newFormatData, phoneNumber);
-    return await finalizeLoadedMessages(oldFormatData.messages, needsUpgrade);
-  } catch (error) {
-    console.error(
-      "Error loading emergency plan data:",
-      error instanceof Error ? error.message : String(error)
-    );
-    return { messages: [] };
-  }
-};
-
-/**
- * Migrate unversioned legacy data (plain JSON, pre-phone-keyed shape) into the
- * current encrypted format.
- *
- * Records already carrying a known version tag are left alone here:
- * loadEmergencyPlanData reads the retired formats and re-encrypts them as it
- * goes, so there is no need to duplicate that logic.
- */
-export const migrateToNewFormat = async (): Promise<void> => {
-  try {
-    const formatVersion = await SecureStore.getItemAsync(DATA_FORMAT_VERSION_KEY);
-
-    if (
-      formatVersion === FORMAT_AEAD ||
-      formatVersion === FORMAT_XOR_CHUNKED ||
-      formatVersion === FORMAT_PLAINTEXT_RETIRED ||
-      formatVersion === FORMAT_XOR_SINGLE
-    ) {
-      return;
-    }
-
-    const storedData = await SecureStore.getItemAsync(EMERGENCY_DATA_KEY);
-    if (!storedData) {
-      // Nothing to migrate. Record the current version so this does not re-run.
-      await SecureStore.setItemAsync(DATA_FORMAT_VERSION_KEY, FORMAT_AEAD);
-      return;
-    }
-
-    let oldData: { messages: MessageData[] };
+  let cleared = true;
+  // A previous intake draft is sensitive too; attempt both even if one fails.
+  for (const key of ["additionalLegalHelp", "additionalLegalHelp_draft"]) {
     try {
-      oldData = JSON.parse(storedData) as { messages: MessageData[] };
-    } catch (parseError) {
-      // The stored blob is not readable as legacy JSON. Leave it untouched
-      // rather than overwriting it, and do not claim a format version that
-      // would not describe what is actually stored.
-      console.error(
-        "Error parsing old data format:",
-        parseError instanceof Error ? parseError.message : String(parseError)
-      );
-      throw new Error(
-        `JSON Parse error: ${
-          parseError instanceof Error ? parseError.message : String(parseError)
-        }`
-      );
+      await SecureStore.deleteItemAsync(key);
+    } catch (error) {
+      console.error("Error clearing additional legal help data:", error);
+      cleared = false;
     }
+  }
+  return cleared;
+};
 
-    // Partition the migrated record under the real number if we have one, and
-    // under the sentinel otherwise. As above, nothing is invented or stored.
-    const storedPhoneNumber = await SecureStore.getItemAsync(USER_PHONE_KEY);
-    const phoneNumber = storedPhoneNumber || UNASSIGNED_PLAN_KEY;
 
-    const newFormatData = transformToNewFormat(oldData, phoneNumber);
-    const jsonData = JSON.stringify(newFormatData);
+const USER_PHONE_KEY = "user_phone_number";
+/** A non-dialable local partition key; never written as the user's phone. */
+export const UNASSIGNED_PLAN_KEY = "__unassigned__";
 
-    // Encrypt or fail. Migration must never leave plan data in the clear.
-    const encryptedData = await encryptData(jsonData);
-    await writeEmergencyRecord(encryptedData);
-  } catch (error) {
-    console.error(
-      "Error migrating data:",
-      error instanceof Error ? error.message : String(error)
-    );
+export class EmergencyPlanReadError extends Error {
+  readonly code = "unreadable-plan";
+  constructor() {
+    super("Saved emergency plan could not be read. The original data has been retained.");
+    this.name = "EmergencyPlanReadError";
+  }
+}
 
-    // Don't block app operation; loadEmergencyPlanData degrades to an empty plan
-    console.error("Migration failed but continuing app operation");
+export type EmergencyPlanSnapshot =
+  | { status: "empty"; messages: MessageData[] }
+  | { status: "ready"; messages: MessageData[] }
+  | { status: "unreadable"; error: EmergencyPlanReadError };
+
+/** Decode released formats only. A future/unknown format must never be replaced. */
+const readDocument = async (assertCurrent: () => void): Promise<{
+  document: SavedPlanDocument;
+  empty: boolean;
+  needsUpgrade: boolean;
+}> => {
+  try {
+    const { record, formatVersion } = await readSavedPlanRecord(assertCurrent);
+    if (formatVersion !== null && !["1", "2", "3", "4", "5"].includes(formatVersion)) {
+      throw new EmergencyPlanReadError();
+    }
+    if (record === null) return { document: parseSavedPlanDocument({}), empty: true, needsUpgrade: false };
+    const encrypted = ["2", "4", "5"].includes(formatVersion ?? "");
+    // Current records must carry the authenticated envelope. Retired readers
+    // remain available exclusively for versions emitted by released clients.
+    if (formatVersion === "5" && !isAeadCiphertext(record)) throw new EmergencyPlanReadError();
+    const plaintext = encrypted ? await decryptData(record) : record;
+    assertCurrent();
+    return {
+      document: parseSavedPlanDocument(JSON.parse(plaintext)),
+      empty: false,
+      needsUpgrade: formatVersion !== "5",
+    };
+  } catch {
+    // Native/parser errors can include stored contents. Return a fixed error.
+    console.error("Saved emergency plan is unreadable; retained original storage.");
+    throw new EmergencyPlanReadError();
   }
 };
 
-// Enhanced reset function that uses the new wipe functionality
-export const resetEmergencyPlanData = async (): Promise<void> => {
+const accountPhone = async (explicit?: string): Promise<string | undefined> => {
+  const phone = explicit ?? await SecureStore.getItemAsync(USER_PHONE_KEY) ?? undefined;
+  // Validate even when the record is flat/empty, before creating any new keys.
+  if (phone !== undefined) selectSavedPlanPartition(parseSavedPlanDocument({}), phone);
+  return phone;
+};
+
+const targetPartition = (document: SavedPlanDocument, phone?: string): string =>
+  phone ?? selectSavedPlanPartition(document) ?? UNASSIGNED_PLAN_KEY;
+
+const writeDocument = async (document: Record<string, unknown>, assertCurrent: () => void): Promise<void> => {
+  const encrypted = await encryptData(JSON.stringify(document));
+  assertCurrent();
+  await writeSavedPlanRecord(encrypted, assertCurrent);
+};
+
+/**
+ * Explicit collection replacement (for imports). Ordinary edits use the atomic
+ * mutator below, which reads the latest messages inside the same shared queue.
+ * Snapshot caller input now, before any asynchronous work can change it.
+ */
+export const saveEmergencyPlanData = (
+  data: { messages: MessageData[] } | MessageData[],
+  userPhoneNumber?: string,
+): Promise<void> => {
+  let messages: MessageData[];
   try {
-    await wipeSensitiveData();
-  } catch (error) {
-    console.error(
-      "Error resetting emergency plan data:",
-      error instanceof Error ? error.message : String(error)
-    );
-    throw error;
+    const source = Array.isArray(data) ? data : data.messages;
+    messages = JSON.parse(JSON.stringify(source));
+    readSavedPlanMessages(parseSavedPlanDocument({ messages }));
+  } catch {
+    return Promise.reject(new Error("Invalid emergency plan messages"));
+  }
+  return mutateEmergencyPlanData(() => messages, userPhoneNumber);
+};
+
+/** Serialize read, patch, encryption and commit with draft saves and full wipes. */
+export const mutateEmergencyPlanData = (
+  updater: (messages: MessageData[]) => MessageData[],
+  userPhoneNumber?: string,
+): Promise<void> => runBasicPlanRecordTransaction(async (assertCurrent) => {
+  const { document } = await readDocument(assertCurrent);
+  const phone = await accountPhone(userPhoneNumber);
+  assertCurrent();
+  const messages = updater(readSavedPlanMessages(document, phone));
+  const updated = replaceSavedPlanMessages(document, messages, targetPartition(document, phone));
+  assertCurrent();
+  await writeDocument(updated, assertCurrent);
+});
+
+/**
+ * Internal publication bridge. The caller already holds the shared record
+ * transaction and supplies the phone verified against the native account.
+ * Unlike the legacy API this never guesses a partition from the first key.
+ */
+export const readScopedEmergencyPlanMessagesUnlocked = async (
+  phone: string, assertCurrent: () => void,
+): Promise<MessageData[]> => {
+  assertCurrent();
+  const hasSelector = await assertScopedPhone(phone, assertCurrent);
+  const { document } = await readDocument(assertCurrent);
+  assertScopedDocument(document, phone, hasSelector);
+  assertCurrent();
+  return readSavedPlanMessages(document, phone);
+};
+
+const assertScopedPhone = async (phone: string, assertCurrent: () => void): Promise<boolean> => {
+  if (!/^\+1[2-9]\d{9}$/.test(phone)) throw new EmergencyPlanReadError();
+  const currentPhone = await SecureStore.getItemAsync(USER_PHONE_KEY);
+  assertCurrent();
+  if (currentPhone !== null && currentPhone !== phone) throw new EmergencyPlanReadError();
+  return currentPhone !== null;
+};
+
+const assertScopedDocument = (document: SavedPlanDocument, phone: string, hasSelector: boolean): void => {
+  if (hasSelector) return;
+  // Unbound legacy content may still be actively sent by the released reader's
+  // fallback. Do not hide it by introducing a selector for a newly made plan.
+  if ((document.kind === "flat" && readSavedPlanMessages(document).length > 0) ||
+      (document.kind === "partitioned" && document.partitionKeys.length > 0 &&
+        (!document.partitionKeys.includes(phone) || document.partitionKeys.includes(UNASSIGNED_PLAN_KEY)))) {
+    throw new EmergencyPlanReadError();
   }
 };
 
-export const migrateTopicNames = async (): Promise<void> => {
-  try {
-    const { messages } = await loadEmergencyPlanData();
-    
-    // Check if migration is needed
-    const needsMigration = messages.some(msg => 
-      (msg.topic.includes("법적지원") || // Korean legal support
-       msg.topic.includes("Apoyo Legal") || // Spanish legal support
-       (msg.topic.toLowerCase().includes("legal") && msg.topic !== "Legal Support"))
-    );
-    
-    if (!needsMigration) {
-      return;
-    }
-        
-    // Normalize topic names
-    const updatedMessages = messages.map(message => {
-      let updatedMessage = { ...message };
-      
-      // Handle Legal Support translations
-      if (message.topic.includes("법적지원") || // Korean
-          message.topic.includes("Apoyo Legal") || // Spanish  
-          message.topic.toLowerCase().includes("legal")) {
-        updatedMessage.topic = "Legal Support";
+/** Object-key order is not a concurrent edit; every actual JSON value is. */
+export const equalSavedPlanMessage = (left: MessageData | null, right: MessageData | null): boolean => {
+  const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable)
+    : value !== null && typeof value === "object"
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, child]) => [key, stable(child)]))
+      : value;
+  return JSON.stringify(stable(left)) === JSON.stringify(stable(right));
+};
+
+export class EmergencyPlanMessageConflictError extends Error {
+  readonly code = "personal-message-conflict";
+  constructor() {
+    super("The saved message has changed. Review the saved version before saving again.");
+    this.name = "EmergencyPlanMessageConflictError";
+  }
+}
+
+/**
+ * UNLOCKED idempotent compare-and-set of one stable message ID. The encrypted
+ * journal handles interrupted canonical writes; the caller owns the durable
+ * cross-store intent. Untouched messages and document metadata are preserved.
+ */
+export const compareAndSetScopedEmergencyPlanMessageUnlocked = async (
+  phone: string, before: MessageData | null, after: MessageData, assertCurrent: () => void, language?: string,
+): Promise<void> => {
+  assertCurrent();
+  const hasSelector = await assertScopedPhone(phone, assertCurrent);
+  const { document } = await readDocument(assertCurrent);
+  assertScopedDocument(document, phone, hasSelector);
+  const messages = readSavedPlanMessages(document, phone);
+  const current = messages.find(message => message.id === after.id) ?? null;
+  const alreadySaved = equalSavedPlanMessage(current, after);
+  if (!alreadySaved && !equalSavedPlanMessage(current, before)) throw new EmergencyPlanMessageConflictError();
+  const next = current === null ? [...messages, after]
+    : messages.map(message => message.id === after.id ? after : message);
+  const updated = replaceSavedPlanMessages(document, next, phone);
+  // A newly named partition may use the chosen UI language. Existing partition
+  // language and the metadata of retired flat documents remain authoritative.
+  if (document.kind === "partitioned" && !document.partitionKeys.includes(phone) && language) {
+    (updated[phone] as Record<string, unknown>).language = language;
+  }
+  if (!hasSelector) {
+    // New accounts have never had this released selector. Bind only an absent
+    // key to the independently verified profile phone, after intent preparation.
+    // A mismatch is never repaired by guessing or overwriting another account.
+    assertCurrent();
+    await SecureStore.setItemAsync(USER_PHONE_KEY, phone);
+    assertCurrent();
+  }
+  if (alreadySaved) return;
+  assertCurrent();
+  await writeDocument(updated, assertCurrent);
+  assertCurrent();
+};
+
+/** A recoverable read contract for callers that distinguish empty from damaged. */
+export const loadEmergencyPlanSnapshot = (): Promise<EmergencyPlanSnapshot> =>
+  runBasicPlanRecordTransaction(async (assertCurrent): Promise<EmergencyPlanSnapshot> => {
+    const { document, empty, needsUpgrade } = await readDocument(assertCurrent);
+    const phone = await accountPhone();
+    const messages = readSavedPlanMessages(document, phone);
+    assertCurrent();
+    if (needsUpgrade) {
+      // Preserve the full decoded document (language, other accounts and unknown
+      // metadata). Only pre-phone flat records need the compatible projection.
+      const upgraded = document.kind === "flat"
+        ? replaceSavedPlanMessages(document, messages, targetPartition(document, phone))
+        : document.data;
+      try {
+        await writeDocument(upgraded, assertCurrent);
+      } catch {
+        // A usable retired record remains usable when encryption/upgrade fails.
+        // The journal preserves its prior committed value on an interrupted save.
+        console.error("Saved emergency plan upgrade deferred; retained original record.");
+        assertCurrent();
       }
-      
-      return updatedMessage;
-    });
-    
-    // Save the updated messages
-    if (JSON.stringify(messages) !== JSON.stringify(updatedMessages)) {
-      await saveEmergencyPlanData(updatedMessages);
-    } 
-  } catch (error) {
-    console.error(
-      "Error in topic name migration:",
-      error instanceof Error ? error.message : String(error)
-    );
-    // Don't throw error to prevent app from crashing
-  }
+    }
+    return { status: empty ? "empty" : "ready", messages };
+  }).catch(() => ({ status: "unreadable", error: new EmergencyPlanReadError() }));
+
+/** Existing healthy callers retain their shape; unreadable is never empty. */
+export const loadEmergencyPlanData = async (): Promise<{ messages: MessageData[] }> => {
+  const snapshot = await loadEmergencyPlanSnapshot();
+  if (snapshot.status === "unreadable") throw snapshot.error;
+  return { messages: snapshot.messages };
+};
+
+/** Best-effort upgrade; strict readers still expose any unreadable source. */
+export const migrateToNewFormat = async (): Promise<void> => {
+  await loadEmergencyPlanSnapshot();
+};
+
+export const resetEmergencyPlanData = (): Promise<void> => wipeSensitiveData();
+
+/** Known historical aliases are normalized by the shared document projection. */
+export const migrateTopicNames = async (): Promise<void> => {
+  await loadEmergencyPlanSnapshot();
 };
 
 export default {
   saveEmergencyPlanData,
+  mutateEmergencyPlanData,
   loadEmergencyPlanData,
+  loadEmergencyPlanSnapshot,
   migrateToNewFormat,
   resetEmergencyPlanData,
   migrateTopicNames,

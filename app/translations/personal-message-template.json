@@ -1,0 +1,74 @@
+{
+  "en": {
+    "introduction": "Hello, this is {name}. I am interacting with law enforcement and may be detained. This is an automated alert message from the ReadyNow app.",
+    "aNumber": "My A-number: {number}",
+    "documents": "My important documents: {documents}",
+    "medications": "My medications: {medications}",
+    "doctor": "My doctor: {doctor}\nPhone: {phone}",
+    "medicalNeeds": "My other medical needs: {needs}"
+  },
+  "es": {
+    "introduction": "Hola, soy {name}. Estoy interactuando con las autoridades y es posible que me detengan. Este es un mensaje de alerta automático de la aplicación ReadyNow.",
+    "aNumber": "Mi número A: {number}",
+    "documents": "Mis documentos importantes: {documents}",
+    "medications": "Mis medicamentos: {medications}",
+    "doctor": "Mi médico: {doctor}\nTeléfono: {phone}",
+    "medicalNeeds": "Mis otras necesidades médicas: {needs}"
+  },
+  "kr": {
+    "introduction": "안녕하세요, 저는 {name}입니다. 현재 법 집행 기관과 접촉 중이며 구금될 수 있습니다. 이 메시지는 ReadyNow 앱에서 자동으로 보낸 알림입니다.",
+    "aNumber": "내 A 번호: {number}",
+    "documents": "내 중요 서류: {documents}",
+    "medications": "내 복용 약: {medications}",
+    "doctor": "내 담당 의사: {doctor}\n전화번호: {phone}",
+    "medicalNeeds": "내 기타 의료 요구 사항: {needs}"
+  },
+  "fr": {
+    "introduction": "Bonjour, c’est {name}. Je suis en contact avec les forces de l’ordre et je risque d’être placé en détention. Ceci est un message d’alerte automatique de l’application ReadyNow.",
+    "aNumber": "Mon numéro A : {number}",
+    "documents": "Mes documents importants : {documents}",
+    "medications": "Mes médicaments : {medications}",
+    "doctor": "Mon médecin : {doctor}\nTéléphone : {phone}",
+    "medicalNeeds": "Mes autres besoins médicaux : {needs}"
+  },
+  "ht": {
+    "introduction": "Bonjou, se {name}. Mwen an kontak ak lapolis epi yo ka mete m nan detansyon. Sa a se yon mesaj alèt otomatik ki soti nan aplikasyon ReadyNow.",
+    "aNumber": "Nimewo A mwen: {number}",
+    "documents": "Dokiman enpòtan mwen yo: {documents}",
+    "medications": "Medikaman mwen yo: {medications}",
+    "doctor": "Doktè mwen: {doctor}\nTelefòn: {phone}",
+    "medicalNeeds": "Lòt bezwen medikal mwen yo: {needs}"
+  },
+  "zh": {
+    "introduction": "您好，我是{name}。我正在与执法人员接触，可能会被拘留。这是 ReadyNow 应用自动发送的警报消息。",
+    "aNumber": "我的 A 号码：{number}",
+    "documents": "我的重要文件：{documents}",
+    "medications": "我的药物：{medications}",
+    "doctor": "我的医生：{doctor}\n电话：{phone}",
+    "medicalNeeds": "我的其他医疗需求：{needs}"
+  },
+  "ar": {
+    "introduction": "مرحبًا، أنا {name}. أنا على تواصل مع جهات إنفاذ القانون وقد يتم احتجازي. هذه رسالة تنبيه آلية من تطبيق ReadyNow.",
+    "aNumber": "رقم A الخاص بي: {number}",
+    "documents": "وثائقي المهمة: {documents}",
+    "medications": "أدويتي: {medications}",
+    "doctor": "طبيبي: {doctor}\nالهاتف: {phone}",
+    "medicalNeeds": "احتياجاتي الطبية الأخرى: {needs}"
+  },
+  "dr": {
+    "introduction": "سلام، من {name} هستم. من با مأموران اجرای قانون در تماس هستم و ممکن است بازداشت شوم. این یک پیام هشدار خودکار از برنامه ReadyNow است.",
+    "aNumber": "شماره A من: {number}",
+    "documents": "اسناد مهم من: {documents}",
+    "medications": "دواهای من: {medications}",
+    "doctor": "داکتر من: {doctor}\nتلفن: {phone}",
+    "medicalNeeds": "سایر نیازهای صحی من: {needs}"
+  },
+  "ps": {
+    "introduction": "سلام، زه {name} یم. زه د قانون پلي کوونکو سره په اړیکه کې یم او کېدای شي توقیف شم. دا د ReadyNow اپلېکېشن یو اتومات خبرتیا پیغام دی.",
+    "aNumber": "زما A شمېره: {number}",
+    "documents": "زما مهم اسناد: {documents}",
+    "medications": "زما درمل: {medications}",
+    "doctor": "زما ډاکټر: {doctor}\nتلیفون: {phone}",
+    "medicalNeeds": "زما نورې روغتیایي اړتیاوې: {needs}"
+  }
+}

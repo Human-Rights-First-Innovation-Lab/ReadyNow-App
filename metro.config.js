@@ -8,8 +8,11 @@ const config = getDefaultConfig(__dirname);
 // const { withSentryConfig } = require("@sentry/react-native/metro");
 // const config = withSentryConfig(baseConfig);
 
-// Add additional extensions to assetExts list
-config.resolver.assetExts.push("cjs");
+// CommonJS packages are executable source, not assets. Treating .cjs as an
+// asset replaces exports with an asset ID (for example nanoid's navigation ID
+// factory), which prevents Expo Router from rendering the web/native bundle.
+config.resolver.assetExts = config.resolver.assetExts.filter((extension) => extension !== "cjs");
+if (!config.resolver.sourceExts.includes("cjs")) config.resolver.sourceExts.push("cjs");
 
 // Exclude debug files from bundle for security
 config.server = {
@@ -18,15 +21,15 @@ config.server = {
     return (req, res, next) => {
       // Block debug files from being served
       const debugFiles = [
-        'DebugProbesKt.bin',
-        'kotlin-tooling-metadata.json',
-        '.kotlin_module',
-        'debug-metadata',
-        'coroutines-debug'
+        "DebugProbesKt.bin",
+        "kotlin-tooling-metadata.json",
+        ".kotlin_module",
+        "debug-metadata",
+        "coroutines-debug"
       ];
       
       const isDebugFile = debugFiles.some(debugFile => 
-        req.url.includes(debugFile) || req.url.includes('debug')
+        req.url.includes(debugFile) || req.url.includes("debug")
       );
       
       if (isDebugFile) {

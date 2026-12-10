@@ -1,7 +1,8 @@
 # ReadyNow UI migration plan
 
-Status: the M1 visual foundation, first M2 compatibility-test slice, and an M3 account presentation slice are implemented. Real entry screens now use the Figma account views and a shorter pre-account sequence. Authentication destinations, the legacy plan wizard, message storage, and delivery contracts are retained. Remaining milestones and unverified exit criteria are proposed work; M3 and M4 are not complete.
+Status: the M1 visual foundation, M2 compatibility tests plus encrypted drafts and compatible saved-message transactions (P1a/P1b), an M3 account presentation/routing slice (P2), and M4 source forms plus Personal Message/contacts/publication (P3/P4) are implemented. Real entry screens use the Figma account views and a shorter pre-account sequence. Six My Info/Medical forms now use account/session guards, encrypted draft saves and resume. Personal Message has generated/custom prose, explicit recipients and a compatible durable save. P5 implements the Yes-lawyer branch with optional shared contact and fixed-recipient Legal Message. P6 implements the No/Unknown support offer/full intake, protected encrypted referral eligibility and Next Steps. P7 implements Heads Up, permission for reviewed published Basic recipients, durable completion and guarded Practice/More Messages destinations. Delivery contracts remain in use. P8 native/released-client acceptance and M6 maintenance remain open; implemented slices do not by themselves close M2, M3, M4 or M5 acceptance.
 Based on [prototype flow analysis](./prototype-flow-change-analysis.md) and [current codebase context](./codebase-context.md).
+The [Figma Basic Plan creation analysis and implementation plan](./plan-creation-implementation-plan.md), inspected on 2026-12-08 from section `4014:867`, refines M2–M5 with screen states, design differences, source changes and independently reviewable delivery slices. Its implemented P1–P7 sections record current source and verification. P8 local acceptance has started in the [acceptance ledger](./plan-creation-acceptance.md); connected native and released-client checks remain open. The original design analysis alone is planning evidence.
 The aim is to deliver the new onboarding, Basic Plan, and maintenance experience inside the existing Expo/React Native application.
 Milestones describe dependencies and verifiable outcomes, not dates, estimates, or approvals already obtained.
 Release requirement: users who keep an existing app version must remain able to send their saved emergency messages after the new UI ships; updating the app is optional for continued delivery.
@@ -56,7 +57,7 @@ Initial local assessment, 2026-11-30:
 
 ## Screen and route mapping
 
-Keep `/main` as the sole tab shell. The Plan tab displays the Emergency Plan menu after completion and offers the approved resume destination beforehand.
+Keep `/main` as the sole tab shell. The current Plan tab retains the compatible seven-topic editor after completion; M6 will add the Emergency Plan menu. Incomplete users retain the guarded resume path.
 New plan screens should share native navigation/header components and return to this shell rather than create a competing main navigation system.
 Existing route changes below are implemented for the M3 account slice; routes explicitly marked proposed remain future work.
 
@@ -65,19 +66,15 @@ Existing route changes below are implemented for the M3 account slice; routes ex
 - Existing [Create account](../app/screens/welcome/createaccount.tsx): new presentation around actual SMS signup; retain [OTP](../app/otp-verification.tsx) and [crash-reporting choice](../app/screens/welcome/crash-reporting.tsx).
 - Existing [phone authentication](../app/phone-auth.tsx): returning-user Login and plan reauthentication; preserve `returnTo="plan"`.
 - Existing [Privacy](../app/screens/welcome/privacy.tsx): retained URL for existing callers; the new phone-entry views use a reusable [privacy sheet](../components/account/AccountPrivacy.tsx).
-- Existing [plan intro](../app/screens/emergency-plan/index.tsx): Figma How It Works, with Start My Basic Plan opening the legacy preparation wizard and Main Menu opening `/main`. Contextual import/preparation integration remains future work.
+- Existing [plan intro](../app/screens/emergency-plan/index.tsx): Figma How It Works, with the shared resolver retaining preparation for an unprepared account and owned Basic resume/import-create thereafter. Main Menu and contextual preparation/import paths remain guarded.
 - Existing [Preparation 1](../app/screens/welcome/beforeyoustart1.tsx) and [Preparation 2](../app/screens/welcome/beforeyoustart2.tsx): rehome reviewed guidance contextually; maintain safe old-route behavior.
 - Existing [import option](../app/screens/welcome/plan-import-option.tsx) and [Review](../app/screens/emergency-plan/review.tsx): retain import and legacy-review access outside a forced new-user wizard.
-- Proposed My Info routes under `/screens/emergency-plan/basic/`: `my-information`, `a-number`, and `documents`.
-- Proposed Medical routes under `/screens/emergency-plan/basic/`: `medications`, `doctor`, and `medical-needs`.
-- Existing [Personal setup](../app/screens/emergency-plan/personal-message-setup.tsx): redesigned Personal draft/review, shared with maintenance through an explicit invoking context.
-- Existing [legal question](../app/screens/emergency-plan/legal-support-question.tsx), [lawyer message](../app/screens/emergency-plan/legal-support-setup.tsx), and [optional intake](../app/screens/emergency-plan/optional-legal-support.tsx): adapt branch presentation without dropping intake requirements.
-- Proposed legal-stage routes under `/screens/emergency-plan/basic/`: `lawyer-contact` and `legal-next-steps`, where required by the agreed branch map.
-- Existing [Confirmation](../app/screens/emergency-plan/confirmation.tsx): Heads Up; proposed `/screens/emergency-plan/basic/complete`: milestone and Practice/More Messages choices.
-- Existing [PlanTab](../app/components/PlanTab.tsx): six-card menu: My Info, My Family, Legal Support, Messages, Contacts, Share.
+- Implemented [Basic route](../app/screens/emergency-plan/basic/index.tsx) and [journey](../components/plan/BasicPlanSourceJourney.tsx): semantic persisted steps for My Info, Medical, Personal Message, lawyer question/details/sharing/Legal Message, No/Unknown offer/intake, Heads Up and the durable completion modal. These steps share one protected route; separate leaf routes are not required for this implementation.
+- Existing [Personal setup](../app/screens/emergency-plan/personal-message-setup.tsx), [legal question](../app/screens/emergency-plan/legal-support-question.tsx), [lawyer message](../app/screens/emergency-plan/legal-support-setup.tsx), [optional intake](../app/screens/emergency-plan/optional-legal-support.tsx) and [Confirmation](../app/screens/emergency-plan/confirmation.tsx): retained compatible legacy routes; new Basic creation uses the P3–P7 journey.
+- Existing [PlanTab](../app/components/PlanTab.tsx): compatible seven-topic/multiple-message editor used by P7 More Messages. The six-card menu (My Info, My Family, Legal Support, Messages, Contacts, Share) remains M6 work.
 - Proposed maintenance routes under `/screens/emergency-plan/manage/`: `my-info`, `family`, `legal`, `messages`, `contacts`, `share`, and `message-update`.
-- Existing [additional topics](../app/screens/emergency-plan/additional-topics.tsx) and [topic setup](../app/screens/emergency-plan/topic-message-setup.tsx): accessible from Messages after Basic completion, preserving every current topic.
-- Existing [Secure copy](../app/screens/emergency-plan/secure-copy.tsx): retained within Share until any expanded export/restore contract is approved.
+- Existing [additional topics](../app/screens/emergency-plan/additional-topics.tsx) and [topic setup](../app/screens/emergency-plan/topic-message-setup.tsx): remain compatible legacy paths; P7 More Messages reaches all current topics through the protected Plan editor.
+- Existing [Secure copy](../app/screens/emergency-plan/secure-copy.tsx): retained from Plan Options after durable Basic completion and through existing completed-plan access. Import/preparation/saved messages stay discoverable during creation; expanded Share/export/restore remains M6d.
 
 Use typed navigation helpers and validated invoking contexts such as Basic Plan, Messages, and Plan menu.
 Route parameters carry only stable IDs, semantic step names, and allowlisted return contexts; never sensitive field values or authority to mark completion/readiness.
@@ -160,14 +157,23 @@ Change entry points: [storage](../app/utils/storage-utils.ts), [transforms](../a
 - Alert transports, native bridges, credentials, and context hooks are controlled test boundaries. Hashing/randomness use real Node crypto behind the Expo bridges. No service handler, database, real SMS/referral, authentication, or native SecureStore instance is contacted. Production runtime code and backend contracts are unchanged by this slice.
 - Run `npm run test:compatibility`: **10 suites / 191 tests passed**, exit `0`, including **24 new integrated tests**. No forced exit was used. Scoped ESLint and editor diagnostics pass for the new suites. Type-checking still fails only at the previously recorded [AlertButton timer assignment](../app/components/AlertButton.tsx#L702); this slice adds no TypeScript errors.
 
-Known gaps before implementing the new persistence adapter:
+### Implemented additive draft foundation (P1a), 2026-12-08
 
-- Existing save/automatic-upgrade paths rebuild the selected partition with default language `en`. Non-English metadata survives an unchanged current-format read, but metadata, unknown fields, and other partitions are not generally preserved on rewrite. Unknown topic names also lose whitespace/case in the existing transformer. The new migration contract must preserve or explicitly recover these values; these tests do not certify those cases.
-- Existing chunk replacement deletes the prior chunks before all replacements are committed. Encryption failure before writes leaves the source intact in the tested case, but interrupted multi-key writes are not atomic or proven recoverable. Implement and test the recoverable commit strategy before introducing new production writers.
-- Unreadable/missing-chunk records are left untouched, but the current loader still returns an empty message array. The new reader must distinguish unreadable data from an empty plan before a new editor can safely save over it.
-- Released binary/configuration inventory, the externally maintained legacy endpoint, native upgrade behavior, actual SMS receipt/callbacks, and eligible legal referral behavior remain unverified. The pre-implementation checkpoint stays open.
+The [Figma implementation plan](./plan-creation-implementation-plan.md#implemented-p1a--additive-encrypted-drafts-2026-12-08) records the exact scope. The [new draft domain](../types/basic-plan.ts), [repository](../lib/plan/basic-plan-draft-store.ts), [encrypted record layer](../lib/plan/recoverable-plan-record.ts) and [reset coordinator](../lib/plan/basic-plan-record-storage.ts) support explicit begin/resume/save/discard, revision conflicts, unknown-schema rejection, recoverable staged writes and complete draft cleanup. Generated/custom message drafts remain separate from existing committed sendable messages.
 
-Next implementation slice: define the versioned saved/draft model and compatible persistence adapter, addressing the preservation and recovery gaps above; then implement the shared destination resolver/route guards before wiring functional new screens.
+The existing encryption format is retained. Concurrent initial-key creation is coalesced, sensitive-data wiping fences draft operations through key deletion, and the old legal-intake draft is now removed by cleanup. The timer ref type-check issue is corrected without changing alert timing. `test:plan-creation` passes **124 tests / 4 suites**; the legacy compatibility command passes **193 tests / 10 suites**. Type-check passes; scoped lint has no errors and eight existing AlertButton warnings.
+
+### Implemented compatible committed-message persistence (P1b), 2026-12-08
+
+The [P1b implementation notes](./plan-creation-implementation-plan.md#implemented-p1b--compatible-committed-messages-2026-12-08) detail the shared [document adapter](../lib/plan/saved-plan-document.ts), [recoverable transaction](../lib/plan/saved-plan-record.ts) and [storage API](../app/utils/storage-utils.ts). Existing editors now mutate the latest message collection atomically under the reset queue. Independent child blur saves are removed; wizard Save/Continue commits only its loaded IDs and new local messages. Review waits for save/delete completion before its success state.
+
+Language, unknown metadata, all topics and untouched partitions survive rewrites; missing IDs are deterministic. Retired readable records upgrade without a lossy transform. Unreadable/unsupported records have an explicit error state and cannot be replaced by an empty editor. Released canonical keys, format 5 encryption and alert wire contracts remain in use. Encrypted undo copies recover interrupted multi-key writes, are tracked before allocation, and join full sensitive-data wiping. Startup preserves its normal routing when a saved plan is unreadable; an unreadable alert attempt reports failure under the existing wipe policy.
+
+Verification: plan-creation **236 tests / 7 suites**, compatibility **187 tests / 10 suites**, with real legacy round trips retained and the boundary storage suite rewritten around valid records and unreadable-state assertions. The focused editor/startup/navigation run passed **192 tests / 8 suites**; type-check and whitespace checks pass. Scoped production/library lint reports no errors and 13 existing warnings.
+
+P2 adds [authenticated ownership, common entry/resume and route guards](./plan-creation-implementation-plan.md#implemented-p2--owned-entry-guards-and-shell-2026-12-08), a keyboard-aware Basic Plan scaffold and a synthetic development preview. Completed legacy users keep main/sending access independently of new native identity or profile fields. New draft records are never automatically claimed from another account or an older unbound record. P3 connects functional My Info/Medical forms to the owned repository; P4 adds explicit compatible Personal Message publication. M2 remains open for native and released-client evidence. Released binary/configuration inventory, the externally maintained legacy endpoint, actual native upgrade/interruption behavior, SMS receipt/callbacks and eligible referral behavior remain unverified; the release checkpoint remains open.
+
+P2 verification on 2026-12-08: **583 plan-creation tests / 25 suites** and **187 compatibility tests / 10 suites** pass; existing layout/shell suites pass **16 tests**. TypeScript, editor diagnostics and whitespace checks pass; scoped production/library lint has **0 errors / 5 existing unused-catch warnings**. The actual normal-config browser preview passed nine locales at 390 × 844 and 390 × 568, including bundled fonts and RTL navigation. English/Arabic at simulated 200% text on the short viewport passed after fixing progress-label wrapping. This validates the scaffold only; native device access, keyboards, accessibility and delivery remain separate acceptance work.
 
 Deliverables:
 
@@ -204,7 +210,7 @@ The reference is the supplied [Figma Account section, node 4014:866](https://www
 - Welcome changes only its language preference. [Strict opt-in settings persistence](../app/utils/app-settings.tsx) awaits the existing `app_language` JSON write before changing memory and propagates failure for inline retry. No plan, legacy `user_data`, or credential is erased; legacy settings callers retain their previous behavior.
 - The reusable [privacy sheet](../components/account/AccountPrivacy.tsx) describes the encrypted copy that may be staged before activation and explicitly states that SMS is not end-to-end encrypted. It preserves the existing privacy/terms links rather than repeating the broader design promises. The [example message](../components/account/AccountSafety.tsx) uses fictional details, omits the unverified locator-delay claim and medication dose, and uses a darker green bubble for readable white text. Copy in all nine locales is a draft requiring language review.
 - The new design is the default on the real account routes in both development and release builds. Welcome's **Design preview** entry was removed on 2026-12-02; **Continue** proceeds to the real Safety/About → Create Account → OTP flow. The [development account preview](../app/account-preview.tsx) remains directly accessible for QA and mounts the same views with synthetic local handlers and no authentication or saved-plan writes. Allowlisted `page=welcome|safety|create|login|code|how`, `language`, and `presentation=1` parameters support repeatable visual checks; release builds redirect before mounting it. The original M1 `/design-preview` remains reachable directly.
-- Real How It Works **Start My Basic Plan** still opens [Preparation 1](../app/screens/welcome/beforeyoustart1.tsx) and the existing wizard; **Go To Main Menu** replaces the route with `/main`. This does not implement the proposed four-section Basic Plan, structured owner/medical records, saved drafts, new resume resolver, or M4 completion rules.
+- At the original account-presentation checkpoint, How It Works opened [Preparation 1](../app/screens/welcome/beforeyoustart1.tsx) and the existing wizard. P2 applies the shared entry/resume policy: new unprepared accounts retain preparation, incomplete onboarded accounts resume an owned draft or open import/create, and completed legacy users enter main. Main Menu opens FAQ for incomplete accounts. P3 now connects the source forms; generated messages and M4 completion rules remain pending.
 
 Validation for the account slice, 2026-11-30:
 
@@ -215,7 +221,7 @@ Validation for the account slice, 2026-11-30:
 
 These are native screenshot/interaction comparisons using synthetic local account state, not automated pixel-diff certification at the 390 px reference width or a live Auth0/SMS test. Android used hardware text input; software-keyboard resizing there, short-screen/large-text layouts, native-language proofreading, and VoiceOver/TalkBack focus restoration still need acceptance checks. No production service or saved-message delivery contract changed, and no real SMS/referral was sent. Released-binary compatibility remains unverified as described in M2.
 
-M3 is partial: the existing startup/OTP destination differences, authenticated-route guards, contextual preparation/import access, interrupted-work recovery, and the remaining exit criteria below still require implementation or verification. M4 has not started functional plan persistence work.
+M3 acceptance remains partial: P2 addressed startup/OTP destination differences and authenticated-route guards, while P3 adds source-form persistence and contextual preparation/import access. Native interrupted-work, device-access and remaining release checks still require verification. M4 has implemented source forms and Personal Message/contact assignment. Native and release acceptance remains open.
 
 Deliverables:
 
@@ -236,6 +242,24 @@ Exit criteria:
 
 Depends on: M1, M2, and M3 entry integration; generated/custom-text decisions apply to the functional editor slice.
 Change entry points: proposed `basic` screens, [Personal setup](../app/screens/emergency-plan/personal-message-setup.tsx), [MessageSetup](../app/components/MessageSetup.tsx), [default messages](../app/utils/default-messages.ts), and [contact picker](../app/utils/contact-picker.ts).
+
+### Implemented source-form slice (P3), 2026-12-08
+
+[Six native forms](../components/plan/BasicPlanSourceForm.tsx), [validation/transitions](../lib/plan/basic-plan-source.ts) and an [awaited controller](../components/plan/BasicPlanSourceJourney.tsx) now cover owner names, A-number, documents, medications, doctor and other medical needs. Create New Plan opens the [guarded route](../app/screens/emergency-plan/basic/index.tsx); owned drafts resume there. No/Skip retains inactive raw values, and no placeholder becomes saved data. Empty route entry creates no storage record. Continue, Skip, Back and tab/option exits await revisioned encrypted draft saves. Failure retains the visible input; conflicts require explicit reload. Typing is not autosaved, so background/process interruption may lose changes since the last successful action.
+
+At the P3 checkpoint, the final source step reached a saved-information handoff. P4 below replaces that handoff with generated/custom Personal Message, shared contacts and explicit compatible publication. Existing saved messages, completion and alert contracts are untouched by P3.
+
+Verification: **763 plan-creation tests / 30 suites** and **187 compatibility tests / 10 suites** pass, with TypeScript and scoped lint passing. The [P3 implementation notes](./plan-creation-implementation-plan.md#implemented-p3--source-forms-and-explicit-draft-saves-2026-12-08) record save/retry/session coverage and visual/native limits.
+
+Browser acceptance: **162 post-fix layouts** across six forms, nine locales and 390 × 844 / 390 × 568 pass containment, label spacing and uncaught-error checks, including conditional Yes fields. The local six-step journey and three sheets pass interaction/focus-restoration checks. Targeted all-locale 200% label checks and RTL number alignment pass. Visual testing corrected shared floating-label scaling and web sheet-focus defects. The existing account/phone/design-preview gate passes **14 tests / 4 suites** after these shared changes. Native keyboards/accessibility/credentials and actual released-client delivery remain open.
+
+### Implemented Personal Message slice (P4), 2026-12-09
+
+[Personal Message](../components/plan/PersonalMessageForm.tsx) now follows the source forms. Valid answered source fields generate localized highlighted prose; custom text survives exact draft saves and is never silently regenerated. The [shared contact sheet](../components/plan/PersonalContactSheet.tsx) saves account-owned reusable contacts with explicit invoking assignments, retains reviewed snapshots elsewhere, and supports native import/denial/cancellation/multiple phone choices. Android uses a searchable in-app contact list to avoid the external picker activity triggering background revocation; iOS retains its native picker. The privacy guard remains strict and imported choices remain memory-only. Save edits and contact Apply await draft persistence.
+
+[Explicit publication](../lib/plan/personal-message-store.ts) verifies account/phone ownership and saves one stable compatible message ID with an encrypted retry intent and canonical conflict detection. Other messages/topics/partitions and metadata remain intact. Ambiguous legacy fallbacks stay readable through the existing path and are never silently reassigned. Interrupted-save uncertainty blocks editing until unchanged retry or draft review. The centered success confirmation appears only after durable success; Got It separately saves the legal cursor. At the P4 checkpoint the existing legal wizard remained available; P5/P6 below replace its branches and P7 adds completion. No completion, consent, sending, referral, credential or deployed endpoint change is part of P4.
+
+[Full P4 notes](./plan-creation-implementation-plan.md#implemented-p4--personal-message-contacts-and-compatible-publication-2026-12-09) record source/custom semantics, snapshots, recovery and privacy boundaries. The plan-creation gate passes **1,013 tests / 37 suites**, compatibility passes **187 / 10**, and account/preview regressions pass **21 / 5**. TypeScript, scoped lint, editor diagnostics and whitespace checks pass. Browser testing passed **170 synthetic checks** across nine locales, normal/short screens, simulated large text and the in-app import chooser. Native contact-picker/keyboard/accessibility behavior, translation proofreading and released-client delivery still require P8 evidence.
 
 Deliverables:
 
@@ -272,8 +296,109 @@ Exit criteria:
 - All Yes, No, and Unknown acceptance/decline paths return correctly and preserve approved saved answers.
 - Decline cannot submit an old saved intake on a later alert; preserving history does not leave an active referral trigger.
 - Country/DOB/email/contact/location validation matches the approved integration, not the prototype's reduced form by assumption.
-- Editing Basic or Legal after completion preserves the milestone; Heads Up Back follows the actual preceding branch.
+- Cursor-only navigation preserves the new completion milestone; source/message/eligibility changes require valid republishing/review without erasing legacy sending access. Heads Up Back follows the actual preceding branch.
 - No setup/save/copy/complete action submits NILRA, obtains alert-time coordinates, sends SMS, or wipes data.
+
+### Implemented has-lawyer slice (P5), 2026-12-09
+
+[The conditional lawyer form](../components/plan/BasicPlanLegalForm.tsx), [optional single shared contact](../components/plan/SharedLegalContactForm.tsx) and [Legal Message](../components/plan/LegalMessageForm.tsx) are connected to the protected Basic Plan controller. Required name/phone and optional practice follow the combined Figma screen. Shared contacts are message content only; the current reviewed lawyer is the fixed sole recipient. Source changes preserve custom prose and require explicit destination review before a changed lawyer can be published.
+
+[Legal publication](../lib/plan/legal-message-store.ts) reuses P4's extracted [publication protocol](../lib/plan/owned-message-publication-store.ts), with stable topic-specific IDs, encrypted retry intents and canonical conflict review. Other Legal/Personal messages and metadata stay intact. Both publication baselines are protected, and pending intents block competing topic/draft writes. Legal success and Got It separately commit the message and Heads Up cursor. At the P5 checkpoint, No/Unknown and Heads Up used explicit working legacy handoffs. P6 below replaces No/Unknown; P5 does not change deployed sending/referral contracts, legacy consent flags or Basic completion. See [P5 notes](./plan-creation-implementation-plan.md#implemented-p5--has-lawyer-branch-and-legal-message-2026-12-09) for final validation and remaining acceptance. The expanded plan gate passes **1,262 tests / 43 suites**, compatibility passes **187 / 10**, and account/preview regressions pass **21 / 5**. TypeScript, scoped lint, editor diagnostics and whitespace checks pass. Browser verification passes **187 synthetic checks**, including all-nine-locale simulated 200% text and explicit lawyer review. Native and released-client acceptance remains open.
+
+
+### Implemented No/Unknown support slice (P6), 2026-12-09
+
+The [support offer](../components/plan/LegalSupportOfferForm.tsx) and
+[full intake](../components/plan/LegalSupportIntakeForm.tsx) now replace the legacy handoff.
+Both No/Unknown share an explicit acceptance/decline choice. The full current owner/DOB/contact/email
+contract is retained with country required; no reduced integration is assumed. Country, DOB,
+emergency-contact fields and consent are draft values until the explicit owned commit succeeds.
+Location consent and foreground OS authorization are separate, and final save rechecks permission;
+setup requests no coordinates. Intake-only contacts never become SMS recipients.
+
+[Eligibility](../lib/plan/legal-support-store.ts) is committed atomically with the draft inside the existing
+encrypted record. Branch choice/acceptance/decline are inactive; only a validated final intake activates
+an immutable reviewed payload. Saved withdrawals or intake edits disable it until another explicit full save.
+The [alert adapter](../app/components/AlertButton.tsx) keeps legacy fallback when the additive field is absent,
+prevents stale fallback after decline, checks ownership/withdrawal and suppresses optional processing on
+unreadable/slow data while keeping saved-message delivery independent. Deployed endpoints, auth/credentials,
+wire payloads and legacy profile requirements are unchanged. P6 intake/coordinates never enter legacy plaintext storage.
+
+Next Steps follows durable intake success and a separate saved acknowledgement before Heads Up. At the P6
+checkpoint, the new completion UI/readiness policy remained P7 work; P7 below implements it.
+See [P6 details](./plan-creation-implementation-plan.md#implemented-p6--nounknown-support-branch-m5-2026-12-09).
+At that checkpoint the plan gate passed **1,484 tests / 49 suites**, compatibility **194 / 10**, and browser verification
+**175 synthetic checks plus 10 final cold checks** across all nine locales, short screens, RTL and simulated
+200% text. TypeScript, scoped lint, diagnostics and whitespace checks pass. Native permissions, keyboards,
+assistive technology, language proofreading and released-client/actual delivery acceptance remain open.
+No real referral/SMS or deployment occurred during setup verification.
+
+### Implemented Heads Up and completion slice (P7), 2026-12-09
+
+[Heads Up](../components/plan/BasicPlanHeadsUp.tsx) reuses the full approved invitation and SMS-source/rates/STOP
+copy. The [clipboard adapter](../app/utils/basic-plan-clipboard.ts) awaits verified platform success before
+reporting Copied; failure or unavailable clipboard offers selectable text and manual-copy instructions.
+Copy remains optional, sends no invitation and never grants texting permission.
+
+The checkbox authorizes the exact published Basic message/recipient assignments: Personal and, on the Yes
+branch, the fixed lawyer recipient. Intake-only contacts and shared lawyer-message content are excluded.
+Matching name/phone pairs are deduplicated for display; persisted permission retains message/topic/recipient
+identity. Changed recipients or assignments require a fresh review. Finish validates addressed source/legal
+steps, exact published prose/recipients and active accepted-intake eligibility rather than trusting the cursor.
+Old completed users keep existing valid-message sending without completing new profile/lawyer questions.
+
+[Completion](../lib/plan/basic-plan-completion-store.ts) verifies ownership, revision and the canonical saved
+message snapshots under the shared mutation lock. An encrypted pending marker precedes the legacy readiness
+flag write/read-back, and an encrypted complete marker follows it. Only verified success opens
+[Complete](../components/plan/BasicPlanComplete.tsx). Uncertainty keeps retry/reload/correction available;
+canonical Personal/Legal conflicts require explicit saved-message review, and pending completion can be
+abandoned for correction without deleting saved messages. The modal includes recovery above the native
+backdrop and waits for durable acknowledgement before dismissal or destination navigation. Re-entry verifies
+the marker, canonical messages and legacy flag; it cannot manufacture completion by loading a URL. Cursor
+changes preserve the new milestone, while changed source/message/eligibility invalidates its review without
+clearing established legacy readiness. Optional recovery remains a bounded read-only routing hint and must
+not block saved-message delivery.
+
+Practice enters the actual [main demo flow](../app/main.tsx), with demo isolation set before the first
+AlertButton mount; exiting returns to guarded Basic rather than switching that button to real mode.
+More Messages uses the protected intended-tab contract into [PlanTab](../app/components/PlanTab.tsx), which
+retains all seven topics, multiple messages and Add actions while M6 remains pending. URL flags alone grant
+no private-plan access. Heads Up Back follows the actual lawyer/accepted-intake/declined-offer branch.
+Plan Options exposes import/preparation/protected saved messages during creation and secure copy after
+durable completion; completed legacy plans retain their existing access.
+
+The final plan gate passes **1,740 tests / 55 suites**, compatibility **198 / 10**, and focused
+route/main/clipboard/actual-demo boundaries **120 / 4**. TypeScript, scoped ESLint, editor diagnostics and
+whitespace checks pass. Optional recovery/referral reads use a verified read-only peek outside the saved-message
+queue, with pointer/reset fencing and no key initialization; unresolved optional native reads do not hold up
+real canonical message loading. Only an owned new-user pending projection is hinted back to Basic on startup;
+existing/absent/foreign/unreadable/timed-out legacy cases retain main access without native credential refresh.
+
+Focused UI verification passes **33 tests / 2 suites**; browser verification passes **123 synthetic checks**
+across all nine locales, 390 × 844 / 390 × 568, RTL and simulated 200% text, with English/Arabic branch and
+destination checks. Full invitation, optional copy, explicit permission, completion focus, large-text action
+reachability and dismissal/re-entry passed without page errors or horizontal/text overflow. The preview is
+memory-only, with no native storage/credential/referral/SMS imports. Native clipboard/permissions, real font
+scaling, VoiceOver/TalkBack, translation proofreading and supported released-client/upgraded-install/actual
+delivery evidence remain P8. New UI translations are drafts. Setup, copy, completion and navigation send no
+SMS/referrals, acquire no alert-time coordinates and wipe nothing; no service was deployed for P7.
+
+
+### P8 local acceptance started, 2026-12-09
+
+The [P8 acceptance ledger](./plan-creation-acceptance.md) separates automated, synthetic native-preview,
+connected-candidate and supported released-client evidence. Six new integration cases carry all seven legacy
+topics, multiple messages and published Basic snapshots through real encryption, completion, AlertButton and
+server message expansion with controlled OS/auth/transport. They cover all legal branches, draft isolation,
+publication interruption, cancellation/retry, withdrawal and post-alert cleanup/stale-save protection.
+
+Native checks led to an adaptive large-font Basic shell with one scroll, full-width progress labels and RTL
+Back placement, Android modal keyboard padding, and dismissal-time modal accessibility cleanup. Current gates
+pass **1,753 plan tests / 56 suites** and **204 compatibility tests / 11 suites**, plus TypeScript, scoped
+lint, editor diagnostics and whitespace checks. Native preview results do not certify actual account guards,
+SecureStore, OS adapters or released binaries. Physical VoiceOver/TalkBack, language review, actual upgrades
+and isolated SMS/callback/referral checks remain open; identify archived releases and dedicated test services/
+identities/recipients before that execution. No shared service or deployed delivery contract was changed.
 
 ## M6 — Completed-plan maintenance, delivered in four slices
 

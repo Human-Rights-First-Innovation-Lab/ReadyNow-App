@@ -6,13 +6,11 @@ import {
   Keyboard,
   Platform,
 } from "react-native";
-import * as SecureStore from "expo-secure-store";
 import Feather from "@expo/vector-icons/Feather";
 import { useAppSettings } from "../utils/app-settings";
 import { usePageTranslation } from "../translations";
 import { useModal } from "../context/ModalContext";
 import { EnhancedTextInput } from "./EnhancedTextInput";
-import { saveEmergencyPlanData, loadEmergencyPlanData } from "../utils/storage-utils";
 import { pickContact } from "../utils/contact-picker";
 
 export interface Contact {
@@ -101,32 +99,6 @@ export const MessageSetup: React.FC<MessageSetupProps> = ({
       keyboardDidHideListener.remove();
     };
   }, []);
-
-  // Auto-save current message state to storage on blur
-  const autoSaveMessage = async () => {
-    try {
-      // Load all messages
-      const { messages } = await loadEmergencyPlanData();
-      
-      // Update the current message in the array
-      const updatedMessages = messages.map(msg =>
-        msg.id === messageData.id
-          ? { ...messageData, message, contacts }
-          : msg
-      );
-      
-      // If message doesn't exist yet, add it
-      if (!messages.find(msg => msg.id === messageData.id)) {
-        updatedMessages.push({ ...messageData, message, contacts });
-      }
-      
-      // Save back to storage
-      await saveEmergencyPlanData(updatedMessages);
-    } catch (error) {
-      console.error("Error auto-saving message:", error);
-      // Don't throw - auto-save is best-effort
-    }
-  };
 
   const handleMessageChange = (text: string) => {
     setMessage(text);
@@ -315,7 +287,6 @@ export const MessageSetup: React.FC<MessageSetupProps> = ({
           multiline
           value={message}
           onChangeText={handleMessageChange}
-          onBlur={autoSaveMessage}
           placeholderTextColor="#888"
           editable={!readOnly}
           returnKeyType="done"
@@ -345,7 +316,6 @@ export const MessageSetup: React.FC<MessageSetupProps> = ({
                 onChangeText={(text) =>
                   handleContactChange(contact.id, "name", text)
                 }
-                onBlur={autoSaveMessage}
                 placeholder={t("name")}
                 placeholderTextColor="#888"
                 editable={!readOnly}
@@ -377,7 +347,6 @@ export const MessageSetup: React.FC<MessageSetupProps> = ({
                 onChangeText={(text) =>
                   handleContactChange(contact.id, "phoneNumber", text)
                 }
-                onBlur={autoSaveMessage}
                 placeholder={t("phoneNumber")}
                 placeholderTextColor="#888"
                 keyboardType="phone-pad"

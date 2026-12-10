@@ -31,9 +31,21 @@ import secureCopyTranslations from "./secure-copy.json";
 import datePickerTranslations from "./date-picker.json";
 import designKitTranslations from "./design-kit.json";
 import accountFlowTranslations from "./account-flow.json";
+import basicPlanTranslations from "./basic-plan.json";
+import basicPlanSourceTranslations from "./basic-plan-source.json";
+import basicPlanPersonalTranslations from "./basic-plan-personal.json";
+import basicPlanLegalTranslations from "./basic-plan-legal.json";
+import basicPlanSupportTranslations from "./basic-plan-support.json";
+import basicPlanCompletionTranslations from "./basic-plan-completion.json";
 
 type DesignKitTranslations = Record<keyof typeof designKitTranslations.en, string>;
 type AccountFlowTranslations = Record<keyof typeof accountFlowTranslations.en, string>;
+type BasicPlanTranslations = Record<keyof typeof basicPlanTranslations.en, string>;
+type BasicPlanPersonalTranslations = Record<keyof typeof basicPlanPersonalTranslations.en, string>;
+type BasicPlanLegalTranslations = Record<keyof typeof basicPlanLegalTranslations.en, string>;
+type BasicPlanSupportTranslations = Record<keyof typeof basicPlanSupportTranslations.en, string>;
+type BasicPlanCompletionTranslations = Record<keyof typeof basicPlanCompletionTranslations.en, string>;
+type BasicPlanSourceTranslations = Record<keyof typeof basicPlanSourceTranslations.en, string>;
 
 // Define a type for welcome page translations
 type WelcomeTranslations = {
@@ -695,6 +707,12 @@ type FeedbackTranslations = {
 
 // Define a type for all translation files
 type TranslationFiles = {
+  "basic-plan-support": Record<AppLanguage, BasicPlanSupportTranslations>;
+  "basic-plan-completion": Record<AppLanguage, BasicPlanCompletionTranslations>;
+  "basic-plan-personal": Record<AppLanguage, BasicPlanPersonalTranslations>;
+  "basic-plan-legal": Record<AppLanguage, BasicPlanLegalTranslations>;
+  "basic-plan-source": Record<AppLanguage, BasicPlanSourceTranslations>;
+  "basic-plan": Record<AppLanguage, BasicPlanTranslations>;
   "account-flow": Record<AppLanguage, AccountFlowTranslations>;
   "design-kit": Record<AppLanguage, DesignKitTranslations>;
   welcome: Record<AppLanguage, WelcomeTranslations>;
@@ -731,6 +749,12 @@ type TranslationFiles = {
 
 // Create a mapping of translation keys for each page
 export type TranslationKeys = {
+  "basic-plan-support": keyof BasicPlanSupportTranslations;
+  "basic-plan-completion": keyof BasicPlanCompletionTranslations;
+  "basic-plan-personal": keyof BasicPlanPersonalTranslations;
+  "basic-plan-legal": keyof BasicPlanLegalTranslations;
+  "basic-plan-source": keyof BasicPlanSourceTranslations;
+  "basic-plan": keyof BasicPlanTranslations;
   "account-flow": keyof AccountFlowTranslations;
   "design-kit": keyof DesignKitTranslations;
   welcome: keyof WelcomeTranslations;
@@ -767,6 +791,12 @@ export type TranslationKeys = {
 
 // Define a mapping of pages to their translation files
 const translationFiles: TranslationFiles = {
+  "basic-plan-support": basicPlanSupportTranslations satisfies Record<AppLanguage, BasicPlanSupportTranslations>,
+  "basic-plan-completion": basicPlanCompletionTranslations satisfies Record<AppLanguage, BasicPlanCompletionTranslations>,
+  "basic-plan-personal": basicPlanPersonalTranslations satisfies Record<AppLanguage, BasicPlanPersonalTranslations>,
+  "basic-plan-legal": basicPlanLegalTranslations satisfies Record<AppLanguage, BasicPlanLegalTranslations>,
+  "basic-plan-source": basicPlanSourceTranslations satisfies Record<AppLanguage, BasicPlanSourceTranslations>,
+  "basic-plan": basicPlanTranslations satisfies Record<AppLanguage, BasicPlanTranslations>,
   "account-flow": accountFlowTranslations satisfies Record<AppLanguage, AccountFlowTranslations>,
   "design-kit": designKitTranslations satisfies Record<AppLanguage, DesignKitTranslations>,
   welcome: welcomeTranslations as Record<AppLanguage, WelcomeTranslations>,

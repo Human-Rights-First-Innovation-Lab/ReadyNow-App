@@ -12,9 +12,10 @@
  */
 
 import React from "react";
-import { render, fireEvent, waitFor } from "@testing-library/react-native";
+import { act, render, fireEvent, waitFor } from "@testing-library/react-native";
 import LegalSupportSetup from "../legal-support-setup";
 import * as SecureStore from "expo-secure-store";
+import type { MessageData } from "../../../components/MessageSetup";
 
 // Mock expo-router
 const mockPush = jest.fn();
@@ -74,11 +75,14 @@ jest.mock("../../../translations", () => ({
 
 // Mock storage utils
 const mockLoadEmergencyPlanData = jest.fn();
-const mockSaveEmergencyPlanData = jest.fn();
+const mockMutateEmergencyPlanData = jest.fn();
+let mockLatestMessages: MessageData[] | null = null;
+let mockSavedMessages: MessageData[] = [];
 
 jest.mock("../../../utils/storage-utils", () => ({
   loadEmergencyPlanData: () => mockLoadEmergencyPlanData(),
-  saveEmergencyPlanData: (data: any) => mockSaveEmergencyPlanData(data),
+  mutateEmergencyPlanData: (updater: (messages: MessageData[]) => MessageData[]) =>
+    mockMutateEmergencyPlanData(updater),
 }));
 
 // Mock default messages
@@ -142,6 +146,8 @@ jest.mock("../../../components/Button", () => {
       {
         testID: `button-${props.text.toLowerCase().replace(/\s+/g, "-")}`,
         onPress: props.onPress,
+        disabled: props.disabled,
+        accessibilityState: { disabled: !!props.disabled },
       },
       React.createElement(Text, null, props.text)
     );
@@ -162,8 +168,13 @@ describe("LegalSupportSetup Screen", () => {
     jest.clearAllMocks();
     
     // Default mocks
-    mockLoadEmergencyPlanData.mockResolvedValue({ messages: [] });
-    mockSaveEmergencyPlanData.mockResolvedValue(undefined);
+    mockLoadEmergencyPlanData.mockReset().mockResolvedValue({ messages: [] });
+    mockLatestMessages = null;
+    mockSavedMessages = [];
+    mockMutateEmergencyPlanData.mockReset().mockImplementation(async (updater: (messages: MessageData[]) => MessageData[]) => {
+      const latest = mockLatestMessages ?? (await mockLoadEmergencyPlanData()).messages;
+      mockSavedMessages = updater(latest);
+    });
     (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(null);
     (SecureStore.setItemAsync as jest.Mock).mockResolvedValue(undefined);
     
@@ -205,8 +216,8 @@ describe("LegalSupportSetup Screen", () => {
       
       await waitFor(() => {
         expect(getByTestId("button-skip")).toBeTruthy();
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
-        expect(getByTestId("button-add-different-message")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue").props.accessibilityState.disabled).toBe(false);
+        expect(getByTestId("button-add-different-message").props.accessibilityState.disabled).toBe(false);
       });
     });
 
@@ -291,16 +302,21 @@ describe("LegalSupportSetup Screen", () => {
       });
     });
 
-    it("creates default message on load error", async () => {
+    it("blocks saving instead of creating a default message on load error", async () => {
       mockLoadEmergencyPlanData.mockRejectedValue(new Error("Load failed"));
       
       const consoleSpy = jest.spyOn(console, "error").mockImplementation();
       
-      const { getByText } = render(<LegalSupportSetup />);
+      const { getByTestId, queryByText } = render(<LegalSupportSetup />);
       
       await waitFor(() => {
-        expect(getByText("I have been detained. Please contact my attorney.")).toBeTruthy();
+        expect(mockShowError).toHaveBeenCalledWith("Error saving your message");
       });
+      expect(queryByText("I have been detained. Please contact my attorney.")).toBeNull();
+      expect(getByTestId("button-save-&-continue").props.accessibilityState.disabled).toBe(true);
+      fireEvent.press(getByTestId("button-save-&-continue"));
+      expect(mockMutateEmergencyPlanData).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
       
       consoleSpy.mockRestore();
     });
@@ -375,7 +391,7 @@ describe("LegalSupportSetup Screen", () => {
       const { getByTestId } = render(<LegalSupportSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-add-different-message")).toBeTruthy();
+        expect(getByTestId("button-add-different-message").props.accessibilityState.disabled).toBe(false);
       });
       
       const addButton = getByTestId("button-add-different-message");
@@ -391,7 +407,7 @@ describe("LegalSupportSetup Screen", () => {
       const { getByTestId } = render(<LegalSupportSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-add-different-message")).toBeTruthy();
+        expect(getByTestId("button-add-different-message").props.accessibilityState.disabled).toBe(false);
       });
       
       const initialCallCount = MessageSetup.mock.calls.length;
@@ -446,7 +462,7 @@ describe("LegalSupportSetup Screen", () => {
       
       // Get the confirmation callback and call it
       const confirmCallback = mockShowConfirm.mock.calls[0][2];
-      confirmCallback();
+      act(() => confirmCallback());
       
       await waitFor(() => {
         // Message should be removed from state
@@ -506,13 +522,13 @@ describe("LegalSupportSetup Screen", () => {
       const { getByTestId } = render(<LegalSupportSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue").props.accessibilityState.disabled).toBe(false);
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
       
       await waitFor(() => {
-        expect(mockSaveEmergencyPlanData).toHaveBeenCalled();
+        expect(mockMutateEmergencyPlanData).toHaveBeenCalled();
         expect(mockPush).toHaveBeenCalledWith("/screens/emergency-plan/personal-message-setup");
       });
     });
@@ -529,19 +545,38 @@ describe("LegalSupportSetup Screen", () => {
       const { getByTestId } = render(<LegalSupportSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue").props.accessibilityState.disabled).toBe(false);
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
       
       await waitFor(() => {
-        const savedData = mockSaveEmergencyPlanData.mock.calls[0][0];
+        expect(mockMutateEmergencyPlanData).toHaveBeenCalled();
+        const savedData = mockSavedMessages;
         // Should preserve other topic messages
         expect(savedData.some((msg: any) => msg.id === "pet-1")).toBe(true);
         expect(savedData.some((msg: any) => msg.id === "work-1")).toBe(true);
         // Should have Legal Support messages
         expect(savedData.some((msg: any) => msg.topic === "Legal Support")).toBe(true);
       });
+    });
+
+    it("merges edits into the latest plan while retaining concurrent same-topic additions", async () => {
+      const original: MessageData = { id: "loaded-legal", topic: "Legal Support", message: "Loaded legal prose", contacts: [] };
+      const pet: MessageData = { id: "pet", topic: "Pet Care", message: "Original pet prose", contacts: [] };
+      const concurrent: MessageData = { id: "concurrent-legal", topic: "Legal Support", message: "Added elsewhere", contacts: [] };
+      mockLoadEmergencyPlanData.mockResolvedValue({ messages: [original, pet] });
+      const { getByTestId } = render(<LegalSupportSetup />);
+      await waitFor(() => expect(getByTestId("button-save-&-continue").props.accessibilityState.disabled).toBe(false));
+
+      fireEvent.press(getByTestId("update-message-loaded-legal"));
+      const latestPet = { ...pet, message: "Pet edit saved elsewhere" };
+      mockLatestMessages = [original, latestPet, concurrent];
+      fireEvent.press(getByTestId("button-save-&-continue"));
+
+      await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/screens/emergency-plan/personal-message-setup"));
+      expect(mockMutateEmergencyPlanData).toHaveBeenCalledTimes(1);
+      expect(mockSavedMessages).toEqual([{ ...original, message: "Updated message" }, latestPet, concurrent]);
     });
 
     it("combines legal messages with existing messages from other topics", async () => {
@@ -555,27 +590,28 @@ describe("LegalSupportSetup Screen", () => {
       const { getByTestId } = render(<LegalSupportSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue").props.accessibilityState.disabled).toBe(false);
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
       
       await waitFor(() => {
-        const savedData = mockSaveEmergencyPlanData.mock.calls[0][0];
+        expect(mockMutateEmergencyPlanData).toHaveBeenCalled();
+        const savedData = mockSavedMessages;
         // Should have at least 3 messages (2 existing + 1 legal)
         expect(savedData.length).toBeGreaterThanOrEqual(3);
       });
     });
 
     it("shows error on save failure", async () => {
-      mockSaveEmergencyPlanData.mockRejectedValue(new Error("Save failed"));
+      mockMutateEmergencyPlanData.mockRejectedValue(new Error("Save failed"));
       
       const consoleSpy = jest.spyOn(console, "error").mockImplementation();
       
       const { getByTestId } = render(<LegalSupportSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue").props.accessibilityState.disabled).toBe(false);
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
@@ -610,7 +646,7 @@ describe("LegalSupportSetup Screen", () => {
       
       fireEvent.press(getByTestId("button-skip"));
       
-      expect(mockSaveEmergencyPlanData).not.toHaveBeenCalled();
+      expect(mockMutateEmergencyPlanData).not.toHaveBeenCalled();
     });
   });
 
@@ -644,37 +680,39 @@ describe("LegalSupportSetup Screen", () => {
       const { getByTestId } = render(<LegalSupportSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue").props.accessibilityState.disabled).toBe(false);
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
       
       await waitFor(() => {
-        const savedData = mockSaveEmergencyPlanData.mock.calls[0][0];
+        expect(mockMutateEmergencyPlanData).toHaveBeenCalled();
+        const savedData = mockSavedMessages;
         expect(savedData.filter((msg: any) => msg.topic === "Legal Support").length).toBeGreaterThanOrEqual(2);
       });
     });
   });
 
   describe("Topic Normalization", () => {
-    it('filters messages containing "Legal Support" in topic name', async () => {
-      mockLoadEmergencyPlanData.mockResolvedValue({
-        messages: [
-          { id: "1", topic: "Legal Support", message: "English", contacts: [] },
-          { id: "2", topic: "Legal Support - Extended", message: "Extended", contacts: [] },
-          { id: "3", topic: "Pet Care", message: "Pet", contacts: [] },
-        ],
-      });
+    it("leaves custom topics containing the canonical legal name untouched when saving", async () => {
+      const source = [
+        { id: "1", topic: "Legal Support", message: "English", contacts: [] },
+        { id: "2", topic: "Legal Support - Extended", message: "Extended", contacts: [] },
+        { id: "3", topic: "Pet Care", message: "Pet", contacts: [] },
+      ];
+      mockLoadEmergencyPlanData.mockResolvedValue({ messages: source });
       
-      const { getByText, queryByText } = render(<LegalSupportSetup />);
+      const { getByText, queryByText, getByTestId } = render(<LegalSupportSetup />);
       
       await waitFor(() => {
-        // Should load messages with "Legal Support" in topic
         expect(getByText("English")).toBeTruthy();
-        expect(getByText("Extended")).toBeTruthy();
-        // Should not load Pet Care
+        expect(queryByText("Extended")).toBeNull();
         expect(queryByText("Pet")).toBeNull();
       });
+      fireEvent.press(getByTestId("button-save-&-continue"));
+      await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/screens/emergency-plan/personal-message-setup"));
+      expect(mockSavedMessages).toEqual(source);
+      expect(mockSavedMessages.find((message) => message.id === "2")?.topic).toBe("Legal Support - Extended");
     });
 
     it('normalizes topic to "Legal Support" on update', async () => {
@@ -704,26 +742,21 @@ describe("LegalSupportSetup Screen", () => {
   });
 
   describe("Edge Cases", () => {
-    it("handles null messages in loaded data", async () => {
-      mockLoadEmergencyPlanData.mockResolvedValue({ messages: null as any });
-      
-      const { getByText } = render(<LegalSupportSetup />);
-      
-      await waitFor(() => {
-        // Should create default message
-        expect(getByText("I have been detained. Please contact my attorney.")).toBeTruthy();
-      });
-    });
-
-    it("handles undefined messages in loaded data", async () => {
-      mockLoadEmergencyPlanData.mockResolvedValue({ messages: undefined as any });
-      
-      const { getByText } = render(<LegalSupportSetup />);
-      
-      await waitFor(() => {
-        // Should create default message
-        expect(getByText("I have been detained. Please contact my attorney.")).toBeTruthy();
-      });
+    it.each([null, undefined])("blocks saving when loaded messages is %s", async (messages) => {
+      mockLoadEmergencyPlanData.mockResolvedValue({ messages });
+      const consoleSpy = jest.spyOn(console, "error").mockImplementation();
+      try {
+        const { getByTestId, queryByText } = render(<LegalSupportSetup />);
+        await waitFor(() => expect(mockShowError).toHaveBeenCalledWith("Error saving your message"));
+        expect(queryByText("I have been detained. Please contact my attorney.")).toBeNull();
+        expect(getByTestId("button-save-&-continue").props.accessibilityState.disabled).toBe(true);
+        expect(getByTestId("button-add-different-message").props.accessibilityState.disabled).toBe(true);
+        fireEvent.press(getByTestId("button-save-&-continue"));
+        expect(mockMutateEmergencyPlanData).not.toHaveBeenCalled();
+        expect(mockPush).not.toHaveBeenCalled();
+      } finally {
+        consoleSpy.mockRestore();
+      }
     });
 
     it("handles empty legal messages array", async () => {
@@ -747,7 +780,7 @@ describe("LegalSupportSetup Screen", () => {
       const { getByTestId } = render(<LegalSupportSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue").props.accessibilityState.disabled).toBe(false);
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));

@@ -7,6 +7,7 @@ import Button from "../../components/Button";
 import { useAppSettings } from "../../utils/app-settings";
 import { usePageTranslation } from "../../translations";
 import { setCrashReportingConsent } from "../../utils/crash-reporting";
+import { sanitizePlanEntryDestination } from "../../../lib/plan/plan-entry";
 
 /**
  * Opt-in prompt for crash reporting, shown once immediately after the user
@@ -21,7 +22,7 @@ export default function CrashReportingConsentPage() {
   const router = useRouter();
   const { settings } = useAppSettings();
   const { t } = usePageTranslation("crash-reporting", settings.language);
-  const { next } = useLocalSearchParams<{ next?: string }>();
+  const { next } = useLocalSearchParams<{ next?: string | string[] }>();
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const respond = async (granted: boolean) => {
@@ -40,7 +41,7 @@ export default function CrashReportingConsentPage() {
       );
     }
 
-    router.replace((next || "main") as never);
+    router.replace(sanitizePlanEntryDestination(next) as never);
   };
 
   return (

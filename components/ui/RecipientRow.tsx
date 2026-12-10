@@ -13,16 +13,20 @@ export interface RecipientRowProps {
   testID?: string;
   style?: StyleProp<ViewStyle>;
   isRTL?: boolean;
+  disabled?: boolean;
 }
 
 /** A recipient selection control that exposes its selection as a checkbox. */
-export function RecipientRow({ name, detail, selected, onPress, selectionLabel, testID, style, isRTL = I18nManager.isRTL }: RecipientRowProps) {
+export function RecipientRow({ name, detail, selected, onPress, selectionLabel, testID, style, isRTL = I18nManager.isRTL, disabled = false }: RecipientRowProps) {
   const alignment = isRTL ? "text-right" : "text-left";
   return (
     <Pressable
       accessibilityRole="checkbox"
       accessibilityLabel={`${selectionLabel}, ${name}${detail ? `, ${detail}` : ""}`}
-      accessibilityState={{ checked: selected }}
+      accessibilityState={{ checked: selected, disabled }}
+      aria-checked={selected}
+      aria-disabled={disabled}
+      disabled={disabled}
       onPress={onPress}
       className="min-h-ready-touch flex-row items-center py-2 active:opacity-70"
       testID={testID}

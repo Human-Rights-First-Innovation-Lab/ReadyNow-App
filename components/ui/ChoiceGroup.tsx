@@ -35,6 +35,8 @@ export function ChoiceGroup<T extends string>({ label, options, value, onChange,
               accessibilityRole="radio"
               accessibilityLabel={option.label}
               accessibilityState={{ checked: selected, disabled }}
+              aria-checked={selected}
+              aria-disabled={disabled}
               disabled={disabled}
               onPress={() => onChange(option.value)}
               style={{ minHeight: 48, flexShrink: 0 }}

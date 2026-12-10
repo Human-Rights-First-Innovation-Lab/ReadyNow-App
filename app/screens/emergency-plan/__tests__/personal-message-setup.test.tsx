@@ -7,7 +7,7 @@ const mockPush = jest.fn();
 const mockShowError = jest.fn();
 const mockShowConfirm = jest.fn();
 const mockLoadEmergencyPlanData = jest.fn();
-const mockSaveEmergencyPlanData = jest.fn();
+const mockMutateEmergencyPlanData = jest.fn();
 
 jest.mock("expo-router", () => ({
   useRouter: () => ({
@@ -67,7 +67,7 @@ jest.mock("../../../context/ModalContext", () => ({
 
 jest.mock("../../../utils/storage-utils", () => ({
   loadEmergencyPlanData: () => mockLoadEmergencyPlanData(),
-  saveEmergencyPlanData: (data: unknown) => mockSaveEmergencyPlanData(data),
+  mutateEmergencyPlanData: (updater: unknown) => mockMutateEmergencyPlanData(updater),
 }));
 
 jest.mock("../../../utils/default-messages", () => ({
@@ -95,6 +95,7 @@ jest.mock("../../../components/Button", () => {
       {
         testID: `button-${props.text.toLowerCase().replace(/\s+/g, "-")}`,
         onPress: props.onPress,
+        disabled: props.disabled,
       },
       React.createElement(Text, null, props.text)
     );
@@ -112,7 +113,7 @@ jest.mock("../../../components/EmergencyPlanBottomNavigation", () => {
 describe("PersonalMessageSetup duplicate validation", () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockSaveEmergencyPlanData.mockResolvedValue(undefined);
+    mockMutateEmergencyPlanData.mockReset().mockResolvedValue(undefined);
   });
 
   it("shows errorDuplicateContact and blocks save/navigation when duplicates exist", async () => {
@@ -133,7 +134,7 @@ describe("PersonalMessageSetup duplicate validation", () => {
     const { getByTestId } = render(<PersonalMessageSetup />);
 
     await waitFor(() => {
-      expect(getByTestId("button-save-&-continue")).toBeTruthy();
+      expect(getByTestId("message-personal-1")).toBeTruthy();
     });
 
     fireEvent.press(getByTestId("button-save-&-continue"));
@@ -144,7 +145,78 @@ describe("PersonalMessageSetup duplicate validation", () => {
       );
     });
 
-    expect(mockSaveEmergencyPlanData).not.toHaveBeenCalled();
+    expect(mockMutateEmergencyPlanData).not.toHaveBeenCalled();
     expect(mockPush).not.toHaveBeenCalled();
   });
+  it("preserves messages added after the topic was opened", async () => {
+    const original = {
+      id: "personal-1", topic: "Personal Emergency", message: "Personal content",
+      contacts: [{ id: "contact-1", name: "Alex", phoneNumber: "5551112222" }],
+    };
+    const other = { id: "pet-1", topic: "Pet Care", message: "Feed the cat", contacts: [] };
+    const concurrentPersonal = { ...original, id: "personal-2", message: "Concurrent personal message" };
+    mockLoadEmergencyPlanData.mockResolvedValue({ messages: [original, other] });
+    let storedMessages = [original, other, concurrentPersonal];
+    mockMutateEmergencyPlanData.mockImplementation(async (updater) => {
+      storedMessages = updater(storedMessages);
+    });
+    const { getByTestId } = render(<PersonalMessageSetup />);
+    await waitFor(() => expect(getByTestId("message-personal-1")).toBeTruthy());
+
+    fireEvent.press(getByTestId("button-save-&-continue"));
+
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/screens/emergency-plan/additional-topics"));
+    expect(storedMessages).toEqual([original, other, concurrentPersonal]);
+    expect(mockLoadEmergencyPlanData).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves custom topics containing the canonical personal name untouched when saving", async () => {
+    const original = {
+      id: "personal-1", topic: "Personal Emergency", message: "Personal content",
+      contacts: [{ id: "contact-1", name: "Alex", phoneNumber: "5551112222" }],
+    };
+    const custom = { id: "custom-1", topic: "Personal Emergency - Extended", message: "Custom legacy prose", contacts: [] };
+    const source = [original, custom];
+    mockLoadEmergencyPlanData.mockResolvedValue({ messages: source });
+    let storedMessages = [...source];
+    mockMutateEmergencyPlanData.mockImplementation(async (updater) => {
+      storedMessages = updater(storedMessages);
+    });
+    const { getByTestId, queryByTestId } = render(<PersonalMessageSetup />);
+    await waitFor(() => expect(getByTestId("message-personal-1")).toBeTruthy());
+    expect(queryByTestId("message-custom-1")).toBeNull();
+
+    fireEvent.press(getByTestId("button-save-&-continue"));
+
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/screens/emergency-plan/additional-topics"));
+    expect(storedMessages).toEqual(source);
+    expect(storedMessages.find((message) => message.id === "custom-1")?.topic).toBe("Personal Emergency - Extended");
+  });
+
+  it("does not navigate when the atomic save fails", async () => {
+    mockLoadEmergencyPlanData.mockResolvedValue({ messages: [{
+      id: "personal-1", topic: "Personal Emergency", message: "Personal content",
+      contacts: [{ id: "contact-1", name: "Alex", phoneNumber: "5551112222" }],
+    }] });
+    mockMutateEmergencyPlanData.mockRejectedValue(new Error("Unreadable saved plan"));
+    const log = jest.spyOn(console, "error").mockImplementation();
+    const { getByTestId } = render(<PersonalMessageSetup />);
+    await waitFor(() => expect(getByTestId("message-personal-1")).toBeTruthy());
+    fireEvent.press(getByTestId("button-save-&-continue"));
+    await waitFor(() => expect(mockShowError).toHaveBeenCalledWith("Error saving"));
+    expect(mockPush).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it("blocks saves after a load error instead of replacing unreadable data", async () => {
+    mockLoadEmergencyPlanData.mockRejectedValue(new Error("Unreadable saved plan"));
+    const log = jest.spyOn(console, "error").mockImplementation();
+    const { getByTestId } = render(<PersonalMessageSetup />);
+    await waitFor(() => expect(mockShowError).toHaveBeenCalledWith("Error loading"));
+    fireEvent.press(getByTestId("button-save-&-continue"));
+    expect(mockMutateEmergencyPlanData).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
 });

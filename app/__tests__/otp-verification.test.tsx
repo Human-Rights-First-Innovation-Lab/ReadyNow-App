@@ -10,6 +10,11 @@ import { hasAnsweredCrashReportingPrompt } from "../utils/crash-reporting";
 import { ensureDeviceCredential } from "../utils/device-credential";
 import type { AppLanguage } from "../utils/app-settings";
 import translations from "../translations/otp-verification.json";
+import { getCurrentBasicPlanAccess, grantBasicPlanReauthentication } from "../../lib/plan/basic-plan-access";
+import { beginBasicPlanAccessTransition, invalidateBasicPlanAccess } from "../../lib/plan/basic-plan-access-fence";
+import { loadOwnedBasicPlanDraft } from "../../lib/plan/owned-basic-plan-store";
+import { createEmptyBasicPlanRecord, createEmptyBasicPlanDraft } from "../../lib/plan/basic-plan-draft";
+import entryCopy from "../translations/plan-entry.json";
 import { ActionButton } from "../../components/ui/ActionButton";
 
 const mockReplace = jest.fn();
@@ -46,6 +51,15 @@ jest.mock("../context/ModalContext", () => ({ useModal: () => ({ showError: mock
 jest.mock("../utils/app-settings", () => ({ useAppSettings: () => ({ settings: { language: mockLanguage } }) }));
 jest.mock("../utils/crash-reporting", () => ({ hasAnsweredCrashReportingPrompt: jest.fn() }));
 jest.mock("../utils/device-credential", () => ({ ensureDeviceCredential: jest.fn() }));
+jest.mock("../../lib/plan/basic-plan-access", () => ({ getCurrentBasicPlanAccess: jest.fn(), grantBasicPlanReauthentication: jest.fn() }));
+jest.mock("../../lib/plan/basic-plan-access-fence", () => {
+  const actual = jest.requireActual("../../lib/plan/basic-plan-access-fence");
+  return { ...actual, beginBasicPlanAccessTransition: jest.fn(() => {
+    const end = actual.beginBasicPlanAccessTransition();
+    return jest.fn(end);
+  }) };
+});
+jest.mock("../../lib/plan/owned-basic-plan-store", () => ({ loadOwnedBasicPlanDraft: jest.fn() }));
 jest.mock("../components/EnhancedTextInput", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   const { TextInput } = jest.requireActual<typeof import("react-native")>("react-native");
@@ -102,6 +116,8 @@ describe("Account access-code screen and auth routing", () => {
     jest.mocked(SecureStore.setItemAsync).mockReset().mockResolvedValue(undefined);
     jest.mocked(requestSmsCode).mockReset().mockResolvedValue(true);
     jest.mocked(ensureDeviceCredential).mockReset().mockResolvedValue(true);
+    jest.mocked(getCurrentBasicPlanAccess).mockReset().mockResolvedValue(null);
+    jest.mocked(loadOwnedBasicPlanDraft).mockReset().mockResolvedValue({ status: "empty" });
     jest.mocked(hasAnsweredCrashReportingPrompt).mockReset().mockReturnValue(true);
     fetchSpy = jest.spyOn(global, "fetch").mockRejectedValue(new Error("Unexpected network request in account tests"));
   });
@@ -184,8 +200,8 @@ describe("Account access-code screen and auth routing", () => {
   it.each([
     ["true", "main"],
     ["false", "/screens/emergency-plan"],
-    [null, "screens/welcome/beforeyoustart1"],
-    ["unexpected", "screens/welcome/beforeyoustart1"],
+    [null, "/screens/emergency-plan"],
+    ["unexpected", "/screens/emergency-plan"],
   ])("preserves onboarding destination for stored status %s", async (status, destination) => {
     jest.mocked(SecureStore.getItemAsync).mockResolvedValue(status);
     render(<OTPVerificationScreen />);
@@ -193,11 +209,7 @@ describe("Account access-code screen and auth routing", () => {
     expect(mockVerifyCode).toHaveBeenCalledWith("+14155550101", "123456");
     expect(ensureDeviceCredential).toHaveBeenCalledTimes(1);
     expect(mockReplace).toHaveBeenCalledWith(destination);
-    if (status !== "true" && status !== "false") {
-      expect(SecureStore.setItemAsync).toHaveBeenCalledWith(STORAGE_KEYS.ONBOARDING_COMPLETED, "false");
-    } else {
-      expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
-    }
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
   });
 
   it("preserves Plan reauthentication and writes the intended tab without resetting onboarding", async () => {
@@ -212,7 +224,7 @@ describe("Account access-code screen and auth routing", () => {
   it.each([
     ["true", "", "main"],
     ["false", "", "/screens/emergency-plan"],
-    [null, "", "screens/welcome/beforeyoustart1"],
+    [null, "", "/screens/emergency-plan"],
     ["false", "plan", "main"],
   ])("preserves crash consent and next destination (%s, %s)", async (status, returnTo, next) => {
     jest.mocked(hasAnsweredCrashReportingPrompt).mockReturnValue(false);
@@ -277,6 +289,8 @@ describe("Account access-code screen and auth routing", () => {
     }));
     expect(SecureStore.setItemAsync).toHaveBeenCalledWith(STORAGE_KEYS.ONBOARDING_COMPLETED, "false");
     expect(mockRefreshAuthStatus).toHaveBeenCalledTimes(1);
+    expect(beginBasicPlanAccessTransition).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(beginBasicPlanAccessTransition).mock.results[0].value).toHaveBeenCalledTimes(1);
     expect(ensureDeviceCredential).toHaveBeenCalledTimes(1);
   });
 
@@ -295,6 +309,154 @@ describe("Account access-code screen and auth routing", () => {
     await submitCode();
     expect(mockVerifyCode).toHaveBeenCalledWith("+14155550101", "123456");
     expect(SecureStore.setItemAsync).toHaveBeenCalledWith(STORAGE_KEYS.INTENDED_TAB, "plan");
+  });
+
+  it("uses the same incomplete-plan import destination as cold start", async () => {
+    jest.mocked(SecureStore.getItemAsync).mockImplementation(async key => key === STORAGE_KEYS.ONBOARDING_COMPLETED ? "true" : "false");
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(mockReplace).toHaveBeenCalledWith("/screens/welcome/plan-import-option");
+  });
+
+  it("resumes an owned draft using the shared entry policy", async () => {
+    const access = { accountId: "auth0|account-a", assertCurrent: jest.fn() };
+    jest.mocked(SecureStore.getItemAsync).mockImplementation(async key => key === STORAGE_KEYS.ONBOARDING_COMPLETED ? "true" : "false");
+    jest.mocked(getCurrentBasicPlanAccess).mockResolvedValue(access);
+    jest.mocked(loadOwnedBasicPlanDraft).mockResolvedValue({ status: "ready", record: { ...createEmptyBasicPlanRecord(), draft: createEmptyBasicPlanDraft("session-a") } });
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(mockReplace).toHaveBeenCalledWith("/screens/emergency-plan/basic");
+    expect(grantBasicPlanReauthentication).not.toHaveBeenCalled();
+  });
+
+  it("grants a Basic Plan reauthentication only after successful explicit OTP verification", async () => {
+    const access = { accountId: "auth0|account-a", assertCurrent: jest.fn() };
+    mockParams.returnTo = "basic-plan";
+    jest.mocked(getCurrentBasicPlanAccess).mockResolvedValue(access);
+    render(<OTPVerificationScreen />);
+    expect(grantBasicPlanReauthentication).not.toHaveBeenCalled();
+    await submitCode();
+    expect(mockVerifyCode).toHaveBeenCalledTimes(1);
+    expect(grantBasicPlanReauthentication).toHaveBeenCalledWith(access);
+    expect(mockReplace).toHaveBeenCalledWith("/screens/emergency-plan/basic");
+    expect(SecureStore.getItemAsync).not.toHaveBeenCalled();
+  });
+
+  it("keeps the OTP grant bound to its account while device registration is pending", async () => {
+    let active = true;
+    const access = { accountId: "auth0|account-a", assertCurrent: jest.fn(() => { if (!active) throw new Error("session changed"); }) };
+    const registration = deferred<boolean>();
+    mockParams.returnTo = "basic-plan";
+    jest.mocked(getCurrentBasicPlanAccess).mockResolvedValue(access);
+    jest.mocked(ensureDeviceCredential).mockReturnValue(registration.promise);
+    jest.mocked(grantBasicPlanReauthentication).mockImplementation(value => value.assertCurrent());
+    render(<OTPVerificationScreen />);
+    pasteCode();
+    await act(async () => { fireEvent.press(screen.getByTestId("verify-button")); });
+    expect(getCurrentBasicPlanAccess).toHaveBeenCalledTimes(1);
+    active = false;
+    await act(async () => { registration.resolve(true); });
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockShowError).toHaveBeenCalledWith(entryCopy.en.error);
+    jest.mocked(grantBasicPlanReauthentication).mockImplementation(() => {});
+  });
+
+  it("does not grant access for a failed Basic Plan OTP", async () => {
+    mockParams.returnTo = "basic-plan";
+    mockVerifyCode.mockResolvedValue(false);
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(getCurrentBasicPlanAccess).not.toHaveBeenCalled();
+    expect(grantBasicPlanReauthentication).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it("retries an entry read failure without verifying the already-used OTP again", async () => {
+    jest.mocked(SecureStore.getItemAsync).mockRejectedValueOnce(new Error("Storage unavailable"));
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(mockShowError).toHaveBeenCalledWith(entryCopy.en.error);
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(codeValues()).toEqual(["1", "2", "3", "4", "5", "6"]);
+    await act(async () => { fireEvent.press(screen.getByTestId("verify-button")); });
+    expect(mockVerifyCode).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith("main");
+  });
+
+  it("does not route after logout/account change while device credential work is pending", async () => {
+    const registration = deferred<boolean>();
+    jest.mocked(ensureDeviceCredential).mockReturnValue(registration.promise);
+    render(<OTPVerificationScreen />);
+    pasteCode();
+    await act(async () => { fireEvent.press(screen.getByTestId("verify-button")); });
+    const end = beginBasicPlanAccessTransition();
+    end();
+    await act(async () => { registration.resolve(true); });
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockShowError).toHaveBeenCalledWith(entryCopy.en.error);
+    expect(SecureStore.getItemAsync).not.toHaveBeenCalled();
+  });
+
+  it("does not route after logout/account change during entry flag reads", async () => {
+    jest.mocked(SecureStore.getItemAsync).mockImplementation(async () => {
+      const end = beginBasicPlanAccessTransition();
+      end();
+      return "true";
+    });
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockShowError).toHaveBeenCalledWith(entryCopy.en.error);
+    expect(mockVerifyCode).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects the retained OTP routing proof on retry after logout/account change", async () => {
+    jest.mocked(SecureStore.getItemAsync).mockRejectedValueOnce(new Error("storage unavailable"));
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    const end = beginBasicPlanAccessTransition();
+    end();
+    await act(async () => { fireEvent.press(screen.getByTestId("verify-button")); });
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockVerifyCode).toHaveBeenCalledTimes(1);
+    expect(ensureDeviceCredential).toHaveBeenCalledTimes(1);
+    expect(mockShowError).toHaveBeenLastCalledWith(entryCopy.en.error);
+  });
+
+  it("clears a stale proof on resend and accepts a newly verified OTP session", async () => {
+    jest.mocked(SecureStore.getItemAsync).mockRejectedValueOnce(new Error("storage unavailable"));
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    const end = beginBasicPlanAccessTransition();
+    end();
+    expireCooldown();
+    await act(async () => { fireEvent.press(screen.getByTestId("resend-button")); });
+    await submitCode();
+    expect(mockVerifyCode).toHaveBeenCalledTimes(2);
+    expect(mockReplace).toHaveBeenCalledWith("main");
+  });
+
+  it("accepts the normal verification transition completed before routing begins", async () => {
+    mockVerifyCode.mockImplementation(async () => {
+      const end = beginBasicPlanAccessTransition();
+      end();
+      return true;
+    });
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(mockReplace).toHaveBeenCalledWith("main");
+    expect(mockShowError).not.toHaveBeenCalled();
+  });
+
+  it("does not treat private-view capability invalidation as logout during credential work", async () => {
+    jest.mocked(ensureDeviceCredential).mockImplementation(async () => {
+      invalidateBasicPlanAccess();
+      return true;
+    });
+    render(<OTPVerificationScreen />);
+    await submitCode();
+    expect(mockReplace).toHaveBeenCalledWith("main");
+    expect(mockShowError).not.toHaveBeenCalled();
   });
 
   it("counts down for 60 seconds before allowing a resend", () => {

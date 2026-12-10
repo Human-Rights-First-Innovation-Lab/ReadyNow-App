@@ -3,6 +3,9 @@ import * as LocalAuthentication from "expo-local-authentication";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha";
 import { encode as b64encode, decode as b64decode } from "base-64";
 import { generateSecureBytes } from "./secureRandom";
+import { beginBasicPlanAccessTransition } from "../../lib/plan/basic-plan-access-fence";
+import { clearSavedPlanRecordStorage } from "../../lib/plan/saved-plan-record-storage";
+import { isBasicPlanRecordResetPending, withBasicPlanRecordReset } from "../../lib/plan/basic-plan-record-storage";
 
 /**
  * Emergency plan data is encrypted with XChaCha20-Poly1305 (AEAD) before being
@@ -71,7 +74,7 @@ export const isAeadCiphertext = (value: string): boolean =>
  * A malformed stored key throws rather than regenerating: silently replacing it
  * would render every existing record permanently undecryptable.
  */
-export const getEncryptionKey = async (): Promise<Uint8Array> => {
+const readOrCreateEncryptionKey = async (): Promise<Uint8Array> => {
   const stored = await SecureStore.getItemAsync(AEAD_ENCRYPTION_KEY);
 
   if (stored) {
@@ -87,6 +90,24 @@ export const getEncryptionKey = async (): Promise<Uint8Array> => {
   const key = generateSecureBytes(KEY_BYTES);
   await SecureStore.setItemAsync(AEAD_ENCRYPTION_KEY, bytesToBase64(key));
   return key;
+};
+
+// Legacy message saves and the additive draft store share this key. Coalesce
+// concurrent initialization so two first writers cannot encrypt under different
+// keys. This is an in-flight request only, never a cache across saves/resets.
+let encryptionKeyRequest: Promise<Uint8Array> | null = null;
+export const getEncryptionKey = (): Promise<Uint8Array> => {
+  if (isBasicPlanRecordResetPending()) {
+    return Promise.reject(new Error("Sensitive data reset is in progress."));
+  }
+  if (encryptionKeyRequest) return encryptionKeyRequest;
+  const request = readOrCreateEncryptionKey();
+  encryptionKeyRequest = request;
+  const release = () => {
+    if (encryptionKeyRequest === request) encryptionKeyRequest = null;
+  };
+  void request.then(release, release);
+  return request;
 };
 
 /** Encrypt a UTF-8 string with XChaCha20-Poly1305. */
@@ -156,6 +177,23 @@ export const decryptData = async (encryptedData: string): Promise<string> => {
 
   // Throws "invalid tag" if the record was modified or the key does not match.
   const plaintext = xchacha20poly1305(key, nonce).decrypt(ciphertext);
+  return new TextDecoder().decode(plaintext);
+};
+
+/**
+ * Advisory reads must neither initialize a missing key nor join an in-flight
+ * writer/key request. A stalled optional read then cannot hold saved-message
+ * encryption behind its promise. Existing missing/corrupt keys fail closed.
+ */
+export const decryptDataReadOnly = async (encryptedData: string): Promise<string> => {
+  if (!isAeadCiphertext(encryptedData)) return decryptLegacyXorData(encryptedData);
+  const envelope = base64ToBytes(encryptedData.slice(AEAD_PREFIX.length));
+  if (envelope.length < NONCE_BYTES + TAG_BYTES) throw new Error("Encrypted record is too short to be valid");
+  const rawKey = await SecureStore.getItemAsync(AEAD_ENCRYPTION_KEY);
+  if (!rawKey) throw new Error("Stored encryption key is missing");
+  const key = base64ToBytes(rawKey);
+  if (key.length !== KEY_BYTES) throw new Error("Stored encryption key is malformed");
+  const plaintext = xchacha20poly1305(key, envelope.subarray(0, NONCE_BYTES)).decrypt(envelope.subarray(NONCE_BYTES));
   return new TextDecoder().decode(plaintext);
 };
 
@@ -238,7 +276,9 @@ export const authenticateWithDeviceLock = async (): Promise<boolean> => {
 
 // Wipe all sensitive data
 // Uses individual try-catch blocks to ensure maximum data deletion even if some operations fail
-export const wipeSensitiveData = async (): Promise<void> => {
+export const wipeSensitiveData = (): Promise<void> => {
+  const endTransition = beginBasicPlanAccessTransition();
+  return withBasicPlanRecordReset(async (clearFailed) => {
   const criticalFailedKeys: string[] = [];
   const nonCriticalFailedKeys: string[] = [];
   
@@ -276,41 +316,32 @@ export const wipeSensitiveData = async (): Promise<void> => {
     }
   };
   
+  // The reset wrapper invalidated draft saves and keeps admission fenced until
+  // this entire wipe settles. A failed draft clear never stops legacy cleanup.
+  if (clearFailed) criticalFailedKeys.push("basic_plan_record_v1");
+  // Remove canonical data and every allocated encrypted undo chunk before its
+  // key. Cleanup is crypto-free and already holds the shared reset queue.
+  try {
+    await clearSavedPlanRecordStorage();
+  } catch {
+    criticalFailedKeys.push("emergency_plan_data/saved_plan_undo_v1");
+  }
+  // A key creation requested before the reset must finish before its key is
+  // deleted. New requests fail while the reset fence is active.
+  if (encryptionKeyRequest) await encryptionKeyRequest.catch(() => undefined);
+
   // Delete encryption keys (current AEAD key and the retired XOR key) - CRITICAL
   await safeDelete(AEAD_ENCRYPTION_KEY, true);
   await safeDelete(LEGACY_ENCRYPTION_KEY, true);
-  
-  // Delete emergency plan data - CRITICAL
-  await safeDelete("emergency_plan_data", true);
-  
-  // Delete any chunked data
-  try {
-    const chunkCountStr = await SecureStore.getItemAsync("emergency_data_chunk_count");
-    if (chunkCountStr) {
-      const chunkCount = parseInt(chunkCountStr, 10);
-      if (!isNaN(chunkCount) && chunkCount > 0) {
-        for (let i = 0; i < chunkCount; i++) {
-          await safeDelete(`emergency_data_chunk_${i}`, false);
-        }
-        await safeDelete("emergency_data_chunk_count", false);
-      }
-    }
-  } catch (error) {
-    const readError = error instanceof Error 
-      ? error 
-      : new Error("Failed to read chunk count");
-    console.error("Error reading chunk count:", readError.message);
-    // Reading chunk count is non-critical, just log and continue
-  }
   
   // Delete other emergency plan related data - NON-CRITICAL
   await safeDelete("emergency_plan_completed", false);
   await safeDelete("has_legal_support", false);
   await safeDelete("selected_additional_topics", false);
   await safeDelete("additionalLegalHelp", false);
+  await safeDelete("additionalLegalHelp_draft", false);
   
   // Clear any cached data - NON-CRITICAL
-  await safeDelete("emergency_data_format_version", false);
   await safeDelete("user_phone_number", false);
   
   // Clear demo modal shown flag so it shows again after creating new plan - NON-CRITICAL
@@ -358,7 +389,8 @@ export const wipeSensitiveData = async (): Promise<void> => {
     const logMethod = isTestEnv ? console.warn : console.error;
     logMethod(`Non-critical deletions failed (continuing anyway): ${nonCriticalFailedKeys.join(", ")}`);
   }
-}; 
+  }).finally(endTransition);
+};
 
 export default {
   encryptData,

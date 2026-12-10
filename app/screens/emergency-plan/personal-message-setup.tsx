@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   ScrollView,
   Text,
@@ -12,7 +12,7 @@ import { Stack, useRouter } from "expo-router";
 import type { MessageData } from "../../components/MessageSetup";
 import {
   loadEmergencyPlanData,
-  saveEmergencyPlanData,
+  mutateEmergencyPlanData,
 } from "../../utils/storage-utils";
 import { getDefaultMessageByTopic } from "../../utils/default-messages";
 import Button from "../../components/Button";
@@ -26,6 +26,10 @@ export default function PersonalMessageSetup() {
   const router = useRouter();
   const { showError, showConfirm } = useModal();
   const [messages, setMessages] = useState<MessageData[]>([]);
+  const loadedMessageIds = useRef(new Set<string>());
+  const [dataLoaded, setDataLoaded] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
   const { settings } = useAppSettings();
   const { t } = usePageTranslation("personal-message-setup", settings.language);
 
@@ -59,13 +63,17 @@ export default function PersonalMessageSetup() {
   useEffect(() => {
     // Load existing data or initialize with a default message
     const loadData = async () => {
+      setDataLoaded(false);
       try {
         const { messages: loadedMessages } = await loadEmergencyPlanData();
 
         // Filter only personal messages
         const personalMessages = loadedMessages.filter((msg) =>
-          msg.topic.includes("Personal Emergency")
+          msg.topic === "Personal Emergency"
         );
+
+        loadedMessageIds.current = new Set(personalMessages.map((message) => message.id));
+        setDataLoaded(true);
 
         if (personalMessages.length > 0) {
           setMessages(personalMessages);
@@ -125,6 +133,7 @@ export default function PersonalMessageSetup() {
   };
 
   const handleSaveAndContinue = async () => {
+    if (!dataLoaded || savingRef.current) return;
     // Validate messages
     for (const msg of messages) {
       if (!msg.message.trim()) {
@@ -145,20 +154,25 @@ export default function PersonalMessageSetup() {
       }
     }
 
+    savingRef.current = true;
+    setIsSaving(true);
     try {
-      // Load all existing messages
-      const { messages: existingMessages } = await loadEmergencyPlanData();
-
-      // Filter out any existing personal messages
-      const nonPersonalMessages = existingMessages.filter(
-        (msg) => !msg.topic.includes("Personal Emergency")
-      );
-
-      // Combine with new personal messages
-      const allMessages = [...nonPersonalMessages, ...messages];
-
-      // Save all messages
-      await saveEmergencyPlanData(allMessages);
+      const savedMessages = messages.map((message) => ({
+        ...message,
+        contacts: message.contacts.map((contact) => ({ ...contact })),
+      }));
+      const originalIds = new Set(loadedMessageIds.current);
+      const replacements = new Map(savedMessages.map((message) => [message.id, message]));
+      // Only replace/delete messages this screen loaded. Concurrent additions survive.
+      await mutateEmergencyPlanData((latestMessages) => [
+        ...latestMessages.flatMap((message) => {
+          if (!originalIds.has(message.id)) return [message];
+          const replacement = replacements.get(message.id);
+          return replacement ? [replacement] : [];
+        }),
+        ...savedMessages.filter((message) => !originalIds.has(message.id)),
+      ]);
+      loadedMessageIds.current = new Set(savedMessages.map((message) => message.id));
 
       // Navigate to next screen
       router.push("/screens/emergency-plan/additional-topics");
@@ -168,6 +182,9 @@ export default function PersonalMessageSetup() {
         error instanceof Error ? error.message : String(error)
       );
       showError(t("errorSaving"));
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -238,6 +255,7 @@ export default function PersonalMessageSetup() {
               <MessageSetup
                 key={message.id}
                 messageData={message}
+                readOnly={isSaving}
                 onUpdate={handleUpdateMessage}
                 onDelete={() => handleDeleteMessage(message.id)}
                 showDeleteButton={messages.length > 1}
@@ -246,12 +264,14 @@ export default function PersonalMessageSetup() {
             <Button
               text={t("addAnotherMessage")}
               onPress={handleCreateAnotherMessage}
+              disabled={!dataLoaded || isSaving}
               style={{ backgroundColor: "#60646c" }}
               className="mb-4"
             />
             <View className="py-4 border-t border-gray-200 bg-white ">
               <Button
                 text={t("skip")}
+                disabled={isSaving}
                 onPress={() =>
                   router.push("/screens/emergency-plan/additional-topics")
                 }
@@ -264,6 +284,7 @@ export default function PersonalMessageSetup() {
               <Button
                 text={t("saveAndContinue")}
                 onPress={handleSaveAndContinue}
+                disabled={!dataLoaded || isSaving}
                 style={{ backgroundColor: "#6776cc" }}
               />
             </View>
