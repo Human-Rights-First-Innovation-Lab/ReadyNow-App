@@ -1,0 +1,56 @@
+{
+  "en": {
+    "introduction": "Hello, this is {name}. I am interacting with law enforcement and may be detained. This is an automated alert message from the ReadyNow app.",
+    "aNumber": "My A-number: {number}",
+    "documents": "My important documents: {documents}",
+    "sharedContact": "My emergency contact is {contact}. Their phone number is {phone}. They have the details of my important documents."
+  },
+  "es": {
+    "introduction": "Hola, soy {name}. Estoy interactuando con las autoridades y es posible que me detengan. Este es un mensaje de alerta automático de la aplicación ReadyNow.",
+    "aNumber": "Mi número A: {number}",
+    "documents": "Mis documentos importantes: {documents}",
+    "sharedContact": "Mi contacto de emergencia es {contact}. Su número de teléfono es {phone}. Tiene los detalles de mis documentos importantes."
+  },
+  "kr": {
+    "introduction": "안녕하세요, 저는 {name}입니다. 현재 법 집행 기관과 접촉 중이며 구금될 수 있습니다. 이 메시지는 ReadyNow 앱에서 자동으로 보낸 알림입니다.",
+    "aNumber": "내 A 번호: {number}",
+    "documents": "내 중요 서류: {documents}",
+    "sharedContact": "제 비상 연락처는 {contact}입니다. 전화번호는 {phone}입니다. 이 연락처는 제 중요 서류에 관한 정보를 가지고 있습니다."
+  },
+  "fr": {
+    "introduction": "Bonjour, c’est {name}. Je suis en contact avec les forces de l’ordre et je risque d’être placé en détention. Ceci est un message d’alerte automatique de l’application ReadyNow.",
+    "aNumber": "Mon numéro A : {number}",
+    "documents": "Mes documents importants : {documents}",
+    "sharedContact": "Mon contact d’urgence est {contact}. Son numéro de téléphone est le {phone}. Cette personne dispose des détails de mes documents importants."
+  },
+  "ht": {
+    "introduction": "Bonjou, se {name}. Mwen an kontak ak lapolis epi yo ka mete m nan detansyon. Sa a se yon mesaj alèt otomatik ki soti nan aplikasyon ReadyNow.",
+    "aNumber": "Nimewo A mwen: {number}",
+    "documents": "Dokiman enpòtan mwen yo: {documents}",
+    "sharedContact": "Kontak ijans mwen an se {contact}. Nimewo telefòn li se {phone}. Li gen detay dokiman enpòtan mwen yo."
+  },
+  "zh": {
+    "introduction": "您好，我是{name}。我正在与执法人员接触，可能会被拘留。这是 ReadyNow 应用自动发送的警报消息。",
+    "aNumber": "我的 A 号码：{number}",
+    "documents": "我的重要文件：{documents}",
+    "sharedContact": "我的紧急联系人是{contact}，电话号码是{phone}。此人掌握我的重要文件的详细信息。"
+  },
+  "ar": {
+    "introduction": "مرحبًا، أنا {name}. أنا على تواصل مع جهات إنفاذ القانون وقد يتم احتجازي. هذه رسالة تنبيه آلية من تطبيق ReadyNow.",
+    "aNumber": "رقم A الخاص بي: {number}",
+    "documents": "وثائقي المهمة: {documents}",
+    "sharedContact": "جهة الاتصال في حالات الطوارئ هي {contact}. رقم هاتفها هو {phone}. لديها تفاصيل وثائقي المهمة."
+  },
+  "dr": {
+    "introduction": "سلام، من {name} هستم. من با مأموران اجرای قانون در تماس هستم و ممکن است بازداشت شوم. این یک پیام هشدار خودکار از برنامه ReadyNow است.",
+    "aNumber": "شماره A من: {number}",
+    "documents": "اسناد مهم من: {documents}",
+    "sharedContact": "شخص تماس اضطراری من {contact} است. شماره تلفن او {phone} است. او جزئیات اسناد مهم مرا دارد."
+  },
+  "ps": {
+    "introduction": "سلام، زه {name} یم. زه د قانون پلي کوونکو سره په اړیکه کې یم او کېدای شي توقیف شم. دا د ReadyNow اپلېکېشن یو اتومات خبرتیا پیغام دی.",
+    "aNumber": "زما A شمېره: {number}",
+    "documents": "زما مهم اسناد: {documents}",
+    "sharedContact": "زما بېړنۍ اړیکه {contact} ده. د تلیفون شمېره یې {phone} ده. دوی زما د مهمو اسنادو معلومات لري."
+  }
+}

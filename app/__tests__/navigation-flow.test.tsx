@@ -1,645 +1,99 @@
 import React from "react";
-import { render, waitFor } from "@testing-library/react-native";
-import Index from "../index";
+import { render, screen, waitFor } from "@testing-library/react-native";
 import * as SecureStore from "expo-secure-store";
-import { useRouter } from "expo-router";
-import { useAuth } from "../utils/use-auth";
-import { loadEmergencyPlanData } from "../utils/storage-utils";
-import { STORAGE_KEYS } from "../utils/auth-service";
+import Index from "../index";
+import { beginBasicPlanAccessTransition } from "../../lib/plan/basic-plan-access-fence";
+import { getCurrentBasicPlanAccess } from "../../lib/plan/basic-plan-access";
+import { loadOwnedBasicPlanDraft } from "../../lib/plan/owned-basic-plan-store";
+import { createEmptyBasicPlanDraft, createEmptyBasicPlanRecord } from "../../lib/plan/basic-plan-draft";
 
-// Mock CSS imports
+const mockReplace = jest.fn();
+const mockCheckAuthStatus = jest.fn();
+let values: Map<string, string>;
+
 jest.mock("../../global.css", () => ({}));
-jest.mock("../../styles.css", () => ({}));
-
-// Mock AsyncStorage
-jest.mock("@react-native-async-storage/async-storage", () =>
-  require("@react-native-async-storage/async-storage/jest/async-storage-mock")
-);
-
-// Mock dependencies
-jest.mock("expo-secure-store");
-jest.mock("expo-router");
-jest.mock("../utils/use-auth");
-jest.mock("../utils/storage-utils");
-jest.mock("../utils/app-settings");
-jest.mock("../translations");
-jest.mock("../utils/auth-config", () => ({
-  AUTH0_CONFIG: {
-    domain: "test.auth0.com",
-    clientId: "test-client-id",
-  },
-  formatPhoneNumberForAuth0: (phone: string) => `+1${phone}`,
-}));
-
-describe("App Navigation Flow", () => {
-  const mockRouter = {
-    replace: jest.fn(),
-    push: jest.fn(),
-    back: jest.fn(),
-  };
-
-  const mockUseAuth = {
-    isLoading: false,
-    isLoggedIn: false,
-    user: null,
-    signOut: jest.fn(),
-    checkAuthStatus: jest.fn(),
-  };
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-
-    // Setup router mock
-    (useRouter as jest.Mock).mockReturnValue(mockRouter);
-
-    // Setup auth mock
-    (useAuth as jest.Mock).mockReturnValue(mockUseAuth);
-
-    // Setup app settings mock
-    const appSettingsModule = require("../utils/app-settings");
-    appSettingsModule.useAppSettings = jest.fn().mockReturnValue({
-      settings: { language: "en" },
-      updateSetting: jest.fn(),
-    });
-
-    // Setup translations mock
-    const translationsModule = require("../translations");
-    translationsModule.usePageTranslation = jest.fn().mockReturnValue({
-      t: (key: string) => key,
-    });
-
-    // Default SecureStore mock
-    (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(null);
-    (SecureStore.setItemAsync as jest.Mock).mockResolvedValue(undefined);
-    (SecureStore.deleteItemAsync as jest.Mock).mockResolvedValue(undefined);
-
-    // Default loadEmergencyPlanData mock
-    (loadEmergencyPlanData as jest.Mock).mockResolvedValue({ messages: [] });
-  });
-
-  describe("Initial App Load - Not Logged In", () => {
-    it("redirects to welcome screen when not logged in", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: false,
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/welcome/welcome");
-      });
-    });
-
-    it("shows loading indicator while checking auth status", () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: true,
-      });
-
-      const { getByTestId } = render(<Index />);
-      
-      // ActivityIndicator should be present
-      expect(getByTestId).toBeDefined();
-    });
-
-    it("handles initialization error gracefully", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: false,
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockRejectedValue(
-        new Error("Storage error")
-      );
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/welcome/welcome");
-      });
-    });
-  });
-
-  describe("Initial App Load - Logged In", () => {
-    beforeEach(() => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-        user: { userId: "test-user-123" },
-      });
-    });
-
-    it("redirects to main screen when emergency plan workflow is completed", async () => {
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("true");
-        if (key === "emergency_plan_completed") return Promise.resolve("true");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: [
-          {
-            id: "msg-1",
-            topic: "Personal Emergency",
-            message: "Test message",
-            contacts: [],
-          },
-        ],
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("main");
-      });
-    });
-
-    it("redirects to emergency plan when logged in with completed onboarding but no messages", async () => {
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("true");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: [],
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/emergency-plan");
-      });
-    });
-
-    it("redirects to beforeyoustart1 when logged in without completed onboarding", async () => {
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("false");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: [],
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/welcome/beforeyoustart1");
-      });
-    });
-
-    it("redirects to beforeyoustart1 when onboarding status is null", async () => {
-      (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(null);
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: [],
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/welcome/beforeyoustart1");
-      });
-    });
-  });
-
-  describe("Navigation Flow - Welcome to Main", () => {
-    it("navigates to welcome when not logged in", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: false,
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/welcome/welcome");
-      });
-    });
-
-    it("navigates to beforeyoustart1 after login without onboarding", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(null);
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({ messages: [] });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/welcome/beforeyoustart1");
-      });
-    });
-
-    it("navigates to emergency plan after onboarding without messages", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("true");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({ messages: [] });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/emergency-plan");
-      });
-    });
-
-    it("navigates to main after completing emergency plan workflow", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("true");
-        if (key === "emergency_plan_completed") return Promise.resolve("true");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: [{ id: "msg-1", topic: "Test", message: "Test", contacts: [] }],
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("main");
-      });
-    });
-  });
-
-  describe("Navigation Persistence", () => {
-    it("prevents re-navigation after initialization", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: false,
-      });
-
-      const { rerender } = render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledTimes(1);
-      });
-
-      // Clear mocks and rerender
-      jest.clearAllMocks();
-      rerender(<Index />);
-
-      // Should not navigate again
-      await waitFor(() => {
-        expect(mockRouter.replace).not.toHaveBeenCalled();
-      });
-    });
-
-    it("calls checkAuthStatus on initialization", async () => {
-      const checkAuthStatus = jest.fn();
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: false,
-        checkAuthStatus,
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(checkAuthStatus).toHaveBeenCalled();
-      });
-    });
-  });
-
-  describe("Edge Cases", () => {
-    it("handles missing emergency plan data gracefully", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("true");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: undefined,
-      });
-
-      render(<Index />);
-
-      // Should redirect to emergency plan when messages is undefined
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalled();
-      });
-    });
-
-    it("handles SecureStore errors gracefully", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockRejectedValue(
-        new Error("SecureStore error")
-      );
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/welcome/welcome");
-      });
-    });
-
-    it("handles null messages array", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("true");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: null,
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalled();
-      });
-    });
-  });
-
-  describe("User State Transitions", () => {
-    it("navigates logged out user to welcome", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: false,
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/welcome/welcome");
-      });
-    });
-
-    it("navigates logged in user with completed plan to main", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-        user: { userId: "test-user" },
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("true");
-        if (key === "emergency_plan_completed") return Promise.resolve("true");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: [{ id: "msg-1", topic: "Test", message: "Test", contacts: [] }],
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("main");
-      });
-    });
-
-    it("navigates logged in user without messages to emergency plan", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("true");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: [],
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/emergency-plan");
-      });
-    });
-  });
-
-  describe("Loading States", () => {
-    it("waits for auth loading to complete before navigation", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: true,
-        isLoggedIn: false,
-      });
-
-      render(<Index />);
-
-      // Should not navigate while loading
-      await waitFor(() => {
-        expect(mockRouter.replace).not.toHaveBeenCalled();
-      });
-    });
-
-    it("navigates after loading completes", async () => {
-      // Start with loading
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: true,
-        isLoggedIn: false,
-      });
-
-      const { rerender } = render(<Index />);
-
-      // Should not navigate yet
-      expect(mockRouter.replace).not.toHaveBeenCalled();
-
-      // Loading completes
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: false,
-      });
-
-      rerender(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/welcome/welcome");
-      });
-    });
-  });
-
-  describe("Onboarding Completion States", () => {
-    it('treats "false" onboarding status as incomplete', async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("false");
-        return Promise.resolve(null);
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/welcome/beforeyoustart1");
-      });
-    });
-
-    it("treats empty string onboarding status as incomplete", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("");
-        return Promise.resolve(null);
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/welcome/beforeyoustart1");
-      });
-    });
-
-    it('treats "true" onboarding status as complete', async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("true");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: [],
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/emergency-plan");
-      });
-    });
-  });
-
-  describe("Message State Validation", () => {
-    it("considers empty array as no messages", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("true");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: [],
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("screens/emergency-plan");
-      });
-    });
-
-    it("routes to main when plan completed with messages", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("true");
-        if (key === "emergency_plan_completed") return Promise.resolve("true");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: [
-          { id: "msg-1", topic: "Test", message: "Test message", contacts: [] },
-        ],
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("main");
-      });
-    });
-
-    it("routes to main when plan completed with multiple messages", async () => {
-      (useAuth as jest.Mock).mockReturnValue({
-        ...mockUseAuth,
-        isLoading: false,
-        isLoggedIn: true,
-      });
-
-      (SecureStore.getItemAsync as jest.Mock).mockImplementation((key: string) => {
-        if (key === STORAGE_KEYS.ONBOARDING_COMPLETED) return Promise.resolve("true");
-        if (key === "emergency_plan_completed") return Promise.resolve("true");
-        return Promise.resolve(null);
-      });
-
-      (loadEmergencyPlanData as jest.Mock).mockResolvedValue({
-        messages: [
-          { id: "msg-1", topic: "Test 1", message: "Test message 1", contacts: [] },
-          { id: "msg-2", topic: "Test 2", message: "Test message 2", contacts: [] },
-        ],
-      });
-
-      render(<Index />);
-
-      await waitFor(() => {
-        expect(mockRouter.replace).toHaveBeenCalledWith("main");
-      });
-    });
-  });
+jest.mock("expo-router", () => ({ useRouter: () => ({ replace: mockReplace }) }));
+jest.mock("expo-secure-store", () => ({ getItemAsync: jest.fn(), setItemAsync: jest.fn() }));
+jest.mock("../utils/use-auth", () => ({ useAuth: () => ({ isLoading: false, isLoggedIn: false, checkAuthStatus: mockCheckAuthStatus }) }));
+jest.mock("../utils/auth-service", () => ({ STORAGE_KEYS: { ONBOARDING_COMPLETED: "hasCompletedOnboarding", INTENDED_TAB: "intended_tab" } }));
+jest.mock("../utils/app-settings", () => ({ useAppSettings: () => ({ settings: { language: "en" } }) }));
+jest.mock("../../lib/plan/basic-plan-access", () => ({ getCurrentBasicPlanAccess: jest.fn() }));
+jest.mock("../../lib/plan/owned-basic-plan-store", () => ({ loadOwnedBasicPlanDraft: jest.fn() }));
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  values = new Map();
+  mockCheckAuthStatus.mockResolvedValue(true);
+  jest.mocked(SecureStore.getItemAsync).mockImplementation(async key => values.get(key) ?? null);
+  jest.mocked(getCurrentBasicPlanAccess).mockResolvedValue({ accountId: "auth0|account-a", assertCurrent: jest.fn() });
+  jest.mocked(loadOwnedBasicPlanDraft).mockResolvedValue({ status: "empty" });
 });
 
+describe("cold start with the stored shared entry policy", () => {
+  it("routes signed-out users to Welcome without inspecting stored plans", async () => {
+    mockCheckAuthStatus.mockResolvedValue(false);
+    render(<Index />);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/screens/welcome/welcome"));
+    expect(SecureStore.getItemAsync).not.toHaveBeenCalled();
+    expect(loadOwnedBasicPlanDraft).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "false", "unexpected"])("routes unfinished onboarding %s through How it Works before preparation", async flag => {
+    if (flag) values.set("hasCompletedOnboarding", flag);
+    render(<Index />);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/screens/emergency-plan"));
+    expect(loadOwnedBasicPlanDraft).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "false", "true"])("keeps completed legacy plans accessible with onboarding %s", async flag => {
+    if (flag) values.set("hasCompletedOnboarding", flag);
+    values.set("emergency_plan_completed", "true");
+    jest.mocked(getCurrentBasicPlanAccess).mockRejectedValue(new Error("new-schema auth unavailable"));
+    render(<Index />);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("main"));
+    expect(loadOwnedBasicPlanDraft).not.toHaveBeenCalled();
+    expect(getCurrentBasicPlanAccess).not.toHaveBeenCalled();
+  });
+
+  it("uses the existing import/create choice after preparation when there is no draft", async () => {
+    values.set("hasCompletedOnboarding", "true");
+    render(<Index />);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/screens/welcome/plan-import-option"));
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+  });
+
+  it("resumes an owned draft through the protected Basic Plan route", async () => {
+    values.set("hasCompletedOnboarding", "true");
+    jest.mocked(loadOwnedBasicPlanDraft).mockResolvedValue({ status: "ready", record: { ...createEmptyBasicPlanRecord(), draft: createEmptyBasicPlanDraft("session-a") } });
+    render(<Index />);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/screens/emergency-plan/basic"));
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+  });
+
+  it("sends an unreadable owned record to protected recovery instead of replacing it", async () => {
+    values.set("hasCompletedOnboarding", "true");
+    jest.mocked(loadOwnedBasicPlanDraft).mockResolvedValue({ status: "unreadable", reason: "storage" });
+    render(<Index />);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/screens/emergency-plan/basic"));
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+  });
+
+  it("does not navigate a stale authenticated snapshot after a late logout/account switch", async () => {
+    jest.mocked(SecureStore.getItemAsync).mockImplementation(async () => {
+      const end = beginBasicPlanAccessTransition();
+      end();
+      return "true";
+    });
+    render(<Index />);
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it("keeps legacy sessions without subject IDs on the existing path", async () => {
+    values.set("hasCompletedOnboarding", "true");
+    jest.mocked(getCurrentBasicPlanAccess).mockResolvedValue(null);
+    render(<Index />);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/screens/welcome/plan-import-option"));
+    expect(loadOwnedBasicPlanDraft).not.toHaveBeenCalled();
+  });
+});

@@ -1,7 +1,8 @@
-import React, { useEffect, useState, useMemo, useCallback } from "react";
+import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { Text, View, TouchableOpacity } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, useRouter, useLocalSearchParams } from "expo-router";
+import type { Href } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as LocalAuthentication from "expo-local-authentication";
@@ -10,9 +11,10 @@ import type { MessageData } from "./components/MessageSetup";
 import type { AppLanguage } from "./utils/app-settings";
 import {
   clearAdditionalLegalHelp,
+  EmergencyPlanReadError,
   loadEmergencyPlanData,
   resetEmergencyPlanData,
-  saveEmergencyPlanData,
+  mutateEmergencyPlanData,
   migrateTopicNames,
 } from "./utils/storage-utils";
 import { getDefaultMessageByTopic } from "./utils/default-messages";
@@ -29,6 +31,7 @@ import {
 import { CustomModal } from "./components/CustomModal";
 import { usePageTranslation } from "./translations";
 import Button from "./components/Button";
+import { getBasicPlanSessionGeneration, isBasicPlanAccessTransitionPending } from "../lib/plan/basic-plan-access-fence";
 
 // Import tab components
 import AlertTab from "./components/AlertTab";
@@ -68,9 +71,24 @@ export default function MainPage() {
   const { isLoggedIn, user, signOut } = useAuth();
   const { settings, updateSetting } = useAppSettings();
   const { t } = usePageTranslation("main", settings.language);
-  const [activeTab, setActiveTab] = useState<Tab>("alert");
+  const { t: reviewT } = usePageTranslation("review", settings.language);
+  const planLoadErrorMessage = useRef(reviewT("errorLoading"));
+  planLoadErrorMessage.current = reviewT("errorLoading");
+  // Only public destinations can select an initial tab from a URL. Plan access
+  // still arrives through the protected intended-tab/reauthentication contract.
+  const fromBasicPlan = params.fromBasicPlan === "true";
+  const practiceEntry = fromBasicPlan && params.practice === "true";
+  const messagesEntry = fromBasicPlan && params.messages === "true";
+  const requestedTab = typeof params.tab === "string" ? params.tab : undefined;
+  const [activeTab, setActiveTab] = useState<Tab>(() => {
+    if (requestedTab === "faq" || requestedTab === "settings" || requestedTab === "feedback") return requestedTab;
+    return fromBasicPlan || requestedTab === "plan" ? "faq" : "alert";
+  });
   const [messages, setMessages] = useState<MessageData[]>([]);
   const [loading, setLoading] = useState(true);
+  const [planReadable, setPlanReadable] = useState(false);
+  const planReadableRef = useRef(false);
+  const planReadGeneration = useRef(0);
   const [isSaving, setIsSaving] = useState(false);
   const [selectedLanguage, setSelectedLanguage] = useState<AppLanguage>(
     settings.language
@@ -93,8 +111,50 @@ export default function MainPage() {
   const [errorMessage, setErrorMessage] = useState("");
   const [showErrorModal, setShowErrorModal] = useState(false);
   const [showDemoModal, setShowDemoModal] = useState(false);
-  const [isDemoMode, setIsDemoMode] = useState(false);
+  // Practice is isolated before the first AlertButton mount. An effect would
+  // briefly mount its real credential/alert path before switching to demo.
+  const [isDemoMode, setIsDemoMode] = useState(practiceEntry);
   const [showDemoCompleteScreen, setShowDemoCompleteScreen] = useState(false);
+  const [basicHandoffReady, setBasicHandoffReady] = useState(false);
+  const handoffIdentity = useRef({ accountId: user?.userId, generation: getBasicPlanSessionGeneration() });
+  const authSnapshot = useRef({ isLoggedIn, accountId: user?.userId });
+  authSnapshot.current = { isLoggedIn, accountId: user?.userId };
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const isHandoffCurrent = useCallback(() => mounted.current && authSnapshot.current.isLoggedIn &&
+    authSnapshot.current.accountId === handoffIdentity.current.accountId &&
+    getBasicPlanSessionGeneration() === handoffIdentity.current.generation && !isBasicPlanAccessTransitionPending(), []);
+
+  const refreshPlanMessages = useCallback(async () => {
+    if (practiceEntry || (fromBasicPlan && !isHandoffCurrent())) return;
+    const generation = ++planReadGeneration.current;
+    planReadableRef.current = false;
+    setPlanReadable(false);
+    setLoading(true);
+    try {
+      const { messages: loadedMessages } = await loadEmergencyPlanData();
+      if (generation !== planReadGeneration.current || (fromBasicPlan && !isHandoffCurrent())) return;
+      setMessages(loadedMessages);
+      planReadableRef.current = true;
+      setPlanReadable(true);
+    } catch (error) {
+      if (generation !== planReadGeneration.current) return;
+      console.error(
+        "Error loading emergency plan data:",
+        error instanceof Error ? error.message : String(error)
+      );
+      setErrorMessage(planLoadErrorMessage.current);
+      setShowErrorModal(true);
+    } finally {
+      if (generation === planReadGeneration.current) setLoading(false);
+    }
+  }, [fromBasicPlan, practiceEntry, isHandoffCurrent]);
+
+  const suspendPlanEditing = useCallback(() => {
+    planReadGeneration.current++;
+    planReadableRef.current = false;
+    setPlanReadable(false);
+  }, []);
 
   const languages = [
     { label: "English", value: "en" },
@@ -136,11 +196,11 @@ export default function MainPage() {
 
   // Run topic migration on initial load
   useEffect(() => {
-    if (isLoggedIn) {
+    if (isLoggedIn && !practiceEntry) {
       // Migrate any translated topic names to standardized English names
       void migrateTopicNames();
     }
-  }, [isLoggedIn]);
+  }, [isLoggedIn, practiceEntry]);
 
   // Register for push notifications only once after completing emergency plan
   useEffect(() => {
@@ -149,7 +209,7 @@ export default function MainPage() {
       // Only run if user just completed the plan (from route params)
       const planJustCompleted = params.planJustCompleted === "true";
       
-      if (!planJustCompleted || !isLoggedIn) {
+      if (!planJustCompleted || !isLoggedIn || practiceEntry) {
         return;
       }
       
@@ -177,39 +237,26 @@ export default function MainPage() {
     };
 
     void checkAndRegisterNotifications();
-  }, [isLoggedIn, params.planJustCompleted, settings.language, user?.userId]);
+  }, [isLoggedIn, params.planJustCompleted, settings.language, user?.userId, practiceEntry]);
 
   // Removed: automatic disable notifications effect (not needed since registration only happens once)
 
-  // Load emergency plan data when the plan tab is active
+  // Each editor session needs a successful read. Old view callbacks cannot save
+  // while loading, after a failed read, or after leaving this protected tab.
   useEffect(() => {
-    const loadPlanData = async () => {
-      if (activeTab === "plan") {
-        try {
-          setLoading(true);
-          const { messages: loadedMessages } = await loadEmergencyPlanData();
-          setMessages(loadedMessages);
-        } catch (error) {
-          console.error(
-            "Error loading emergency plan data:",
-            error instanceof Error ? error.message : String(error)
-          );
-        } finally {
-          setLoading(false);
-        }
-      }
-    };
-
-    void loadPlanData();
-  }, [activeTab]);
+    if (activeTab === "plan") void refreshPlanMessages();
+    return suspendPlanEditing;
+  }, [activeTab, refreshPlanMessages, suspendPlanEditing]);
 
   // Check for intended tab after authentication
   useEffect(() => {
     const checkIntendedTab = async () => {
       try {
+        if (practiceEntry || (messagesEntry && !basicHandoffReady)) return;
         const intendedTab = await SecureStore.getItemAsync(
           STORAGE_KEYS.INTENDED_TAB
         );
+        if (fromBasicPlan && !isHandoffCurrent()) return;
 
         if (
           intendedTab &&
@@ -219,22 +266,11 @@ export default function MainPage() {
 
           // Clear the intended tab
           await SecureStore.deleteItemAsync(STORAGE_KEYS.INTENDED_TAB);
+          if (fromBasicPlan && !isHandoffCurrent()) { suspendPlanEditing(); setActiveTab("faq"); return; }
 
           // If we're coming from OTP verification to the plan tab, immediately load the plan data
           if (intendedTab === "plan") {
-            try {
-              setLoading(true);
-              const { messages: loadedMessages } =
-                await loadEmergencyPlanData();
-              setMessages(loadedMessages);
-            } catch (error) {
-              console.error(
-                "Error loading emergency plan data:",
-                error instanceof Error ? error.message : String(error)
-              );
-            } finally {
-              setLoading(false);
-            }
+            await refreshPlanMessages();
           }
         }
       } catch (error) {
@@ -245,7 +281,7 @@ export default function MainPage() {
     if (isLoggedIn) {
       void checkIntendedTab();
     }
-  }, [isLoggedIn]);
+  }, [isLoggedIn, refreshPlanMessages, practiceEntry, messagesEntry, basicHandoffReady, fromBasicPlan, isHandoffCurrent, suspendPlanEditing]);
 
   // Check what device lock, if any, we can authenticate against
   useEffect(() => {
@@ -288,10 +324,10 @@ export default function MainPage() {
       }
     };
     
-    if (isLoggedIn) {
+    if (isLoggedIn && !practiceEntry) {
       void checkDemoModalStatus();
     }
-  }, [isLoggedIn, params.planJustCompleted]);
+  }, [isLoggedIn, params.planJustCompleted, practiceEntry]);
 
   // Set up a useEffect to debounce the saving indicator
   useEffect(() => {
@@ -367,13 +403,48 @@ export default function MainPage() {
     }
   };
 
+  // A questionnaire tab exit never exposes the real alert to an incomplete
+  // plan. It can return to FAQ/Settings and resume through the guarded Plan tab.
+  useEffect(() => {
+    if (!fromBasicPlan || (requestedTab !== "alert" && !messagesEntry)) return;
+    let active = true;
+    void SecureStore.getItemAsync("emergency_plan_completed").then((completed) => {
+      if (!active || !isHandoffCurrent()) return;
+      if (completed === "true") {
+        setBasicHandoffReady(true);
+        if (requestedTab === "alert") setActiveTab("alert");
+      }
+      else router.replace("/screens/emergency-plan/basic" as Href);
+    }).catch(() => { if (active && isHandoffCurrent()) router.replace("/screens/emergency-plan/basic" as Href); });
+    return () => { active = false; };
+  }, [fromBasicPlan, requestedTab, messagesEntry, router, isHandoffCurrent]);
+
   // Handle tab change with biometric authentication
   const handleTabChange = async (tab: Tab) => {
+    if (fromBasicPlan && !isHandoffCurrent()) return;
+    if (fromBasicPlan && tab === "plan" && !messagesEntry) {
+      router.replace("/screens/emergency-plan/basic" as Href);
+      return;
+    }
+    if (fromBasicPlan && (tab === "alert" || (messagesEntry && tab === "plan"))) {
+      try {
+        const completed = await SecureStore.getItemAsync("emergency_plan_completed");
+        if (!isHandoffCurrent()) return;
+        if (completed !== "true") {
+          router.replace("/screens/emergency-plan/basic" as Href);
+          return;
+        }
+      } catch {
+        if (isHandoffCurrent()) router.replace("/screens/emergency-plan/basic" as Href);
+        return;
+      }
+    }
     if (tab === "plan") {
       // Always require authentication for the Plan tab for security
 
       if (deviceLockAvailable) {
         const authenticated = await authenticateWithDeviceLock();
+        if (fromBasicPlan && !isHandoffCurrent()) return;
         if (authenticated) {
           setActiveTab(tab);
 
@@ -387,6 +458,7 @@ export default function MainPage() {
       } else {
         // If biometrics not available, redirect to auth
         await SecureStore.setItemAsync(STORAGE_KEYS.INTENDED_TAB, tab);
+        if (fromBasicPlan && !isHandoffCurrent()) return;
         router.push({
           pathname: "/phone-auth" as any,
           params: { returnTo: "plan" },
@@ -413,6 +485,9 @@ export default function MainPage() {
       }
 
       await resetEmergencyPlanData();
+      planReadableRef.current = false;
+      setPlanReadable(false);
+      setMessages([]);
       await clearAdditionalLegalHelp();
       setShowDeleteModal(false);
       setShowSuccessModal(true);
@@ -470,6 +545,9 @@ export default function MainPage() {
     try {
       // Clear emergency plan data
       await resetEmergencyPlanData();
+      planReadableRef.current = false;
+      setPlanReadable(false);
+      setMessages([]);
       await clearAdditionalLegalHelp();
 
       // Disable push notifications for this device
@@ -513,7 +591,7 @@ export default function MainPage() {
 
   const handleAlertPress = () => {
     // In demo mode, show demo complete screen instead of sending real alerts
-    if (isDemoMode) {
+    if (practiceEntry || isDemoMode) {
       // Defer state update to avoid updating during render
       setTimeout(() => {
         setShowDemoCompleteScreen(true);
@@ -523,6 +601,14 @@ export default function MainPage() {
   };
 
   const handleExitDemoMode = () => {
+    if (practiceEntry) {
+      // Leaving the isolated practice route returns to the guarded plan. It
+      // never turns the already-mounted button into a live alert implicitly.
+      setActiveTab("faq");
+      setShowDemoCompleteScreen(false);
+      if (isHandoffCurrent()) router.replace("/screens/emergency-plan/basic" as Href);
+      return;
+    }
     setIsDemoMode(false);
     setShowDemoCompleteScreen(false);
   };
@@ -564,46 +650,30 @@ export default function MainPage() {
     }
   }, [settings.language, t, user?.userId]);
 
-  const handleSavePress = async () => {
-    try {
-      setIsSaving(true);
-      // Save the current messages state
-      await saveEmergencyPlanData({ messages });
-    } catch (error) {
-      setErrorMessage(
-        "There was an error saving your emergency plan. Please try again."
-      );
-      setShowErrorModal(true);
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
   const handleMessageUpdate = (updatedMessage: MessageData) => {
-    // Find the original message to preserve the topic if needed
-    const originalMessage = messages.find((m) => m.id === updatedMessage.id);
+    if (!planReadableRef.current || (fromBasicPlan && !isHandoffCurrent())) return;
+    const savedMessage = {
+      ...updatedMessage,
+      contacts: updatedMessage.contacts.map((contact) => ({ ...contact })),
+    };
+    setMessages((currentMessages) => currentMessages.map((message) =>
+      message.id === savedMessage.id
+        ? { ...savedMessage, topic: message.topic }
+        : message
+    ));
 
-    // We should preserve the original topic to maintain consistency
-    let finalMessage = updatedMessage;
-
-    if (originalMessage && originalMessage.topic !== updatedMessage.topic) {
-      // Keep the original topic while updating other fields
-      finalMessage = {
-        ...updatedMessage,
-        topic: originalMessage.topic,
-      };
-    }
-
-    // Update the message in the messages array, ensuring topic consistency
-    const updatedMessages = messages.map((message) =>
-      message.id === finalMessage.id ? finalMessage : message
-    );
-    setMessages(updatedMessages);
-
-    // Automatically save changes
     setIsSaving(true);
-    saveEmergencyPlanData({ messages: updatedMessages })
+    // Merge only this ID into the latest saved plan. Never resurrect a deleted ID.
+    void mutateEmergencyPlanData((latestMessages) => latestMessages.map((message) =>
+      message.id === savedMessage.id && (!fromBasicPlan || isHandoffCurrent())
+        ? { ...savedMessage, topic: message.topic }
+        : message
+    ))
       .catch((error) => {
+        if (error instanceof EmergencyPlanReadError) {
+          planReadableRef.current = false;
+          setPlanReadable(false);
+        }
         setErrorMessage(
           "There was an error saving your changes. Please try again."
         );
@@ -615,39 +685,32 @@ export default function MainPage() {
   };
 
   const handleDeleteMessage = (id: string) => {
+    if (!planReadableRef.current || (fromBasicPlan && !isHandoffCurrent())) return;
     setMessageToDelete(id);
     setShowDeleteMessageModal(true);
   };
 
   const confirmDeleteMessage = async () => {
-    if (!messageToDelete) return;
+    if (!messageToDelete || !planReadableRef.current || (fromBasicPlan && !isHandoffCurrent())) return;
 
     try {
       setIsSaving(true);
 
-      // Create a new array without the message to delete
-      const updatedMessages = messages.filter(
-        (msg) => msg.id !== messageToDelete
+      const deletedMessageId = messageToDelete;
+      await mutateEmergencyPlanData((latestMessages) =>
+        latestMessages.filter((message) => message.id !== deletedMessageId || (fromBasicPlan && !isHandoffCurrent()))
       );
-
-      // Update state first
-      setMessages(updatedMessages);
-
-      // Then save to storage with the updated array
-      await saveEmergencyPlanData({ messages: updatedMessages });
+      setMessages((currentMessages) =>
+        currentMessages.filter((message) => message.id !== deletedMessageId)
+      );
     } catch (error) {
       setErrorMessage(
         "There was an error deleting your message. Please try again."
       );
       setShowErrorModal(true);
 
-      // Reload the messages from storage to ensure UI consistency
-      try {
-        const { messages: loadedMessages } = await loadEmergencyPlanData();
-        setMessages(loadedMessages);
-      } catch (loadError) {
-        // Error already handled by the outer catch block
-      }
+      // A failed recovery read also fences the editor until an explicit retry.
+      await refreshPlanMessages();
     } finally {
       setIsSaving(false);
       setShowDeleteMessageModal(false);
@@ -656,10 +719,9 @@ export default function MainPage() {
   };
 
   const handleAddMessage = async (topic: string) => {
+    if (!planReadableRef.current || (fromBasicPlan && !isHandoffCurrent())) return;
     setIsSaving(true);
     try {
-      let { messages: existingMessages } = await loadEmergencyPlanData();
-
       const defaultMessage = getDefaultMessageByTopic(topic, settings.language);
       const newMessage: MessageData = {
         id: Date.now().toString(),
@@ -668,9 +730,8 @@ export default function MainPage() {
         contacts: [],
       };
 
-      existingMessages = [...existingMessages, newMessage];
-      await saveEmergencyPlanData(existingMessages);
-      setMessages(existingMessages);
+      await mutateEmergencyPlanData((latestMessages) => fromBasicPlan && !isHandoffCurrent() ? latestMessages : [...latestMessages, newMessage]);
+      await refreshPlanMessages();
     } catch (error) {
       console.error(
         "Error saving emergency plan data:",
@@ -803,10 +864,22 @@ export default function MainPage() {
   };
 
   const renderContent = () => {
+    if (fromBasicPlan && !isHandoffCurrent()) return null;
+    if (practiceEntry && activeTab === "plan") return null;
     switch (activeTab) {
       case "alert":
-        return <AlertTab onAlertPress={handleAlertPress} isDemoMode={isDemoMode} />;
+        return <AlertTab onAlertPress={handleAlertPress} isDemoMode={practiceEntry || isDemoMode} />;
       case "plan":
+        if (!loading && !planReadable) {
+          return (
+            <View className="flex-1 items-center justify-center p-5">
+              <Text accessibilityRole="alert" className="mb-4 text-center text-lg text-gray-600">
+                {reviewT("errorLoading")}
+              </Text>
+              <Button text={t("tryAgain")} onPress={() => { void refreshPlanMessages(); }} />
+            </View>
+          );
+        }
         return (
           <PlanTab
             messages={messages}

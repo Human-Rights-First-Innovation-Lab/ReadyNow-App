@@ -25,12 +25,18 @@ export interface AppSettings {
   notifications: boolean;
 }
 
+export interface UpdateSettingOptions {
+  /** Keep the current setting until persistence succeeds; propagate write failures. */
+  requirePersistence?: boolean;
+}
+
 // Create a context for app settings
 const AppSettingsContext = createContext<{
   settings: AppSettings;
   updateSetting: <K extends keyof AppSettings>(
     key: K,
-    value: AppSettings[K]
+    value: AppSettings[K],
+    options?: UpdateSettingOptions
   ) => Promise<void>;
   isLoading: boolean;
 }>({
@@ -48,14 +54,17 @@ export { AppSettingsContext };
 // Custom hook for using app settings
 export const useAppSettings = () => useContext(AppSettingsContext);
 
+const persistSetting = async <K extends keyof AppSettings>(key: K, value: AppSettings[K]): Promise<void> => {
+  await AsyncStorage.setItem(`app_${key}`, JSON.stringify(value));
+};
+
 // Save a single setting
 export const saveSetting = async <K extends keyof AppSettings>(
   key: K,
   value: AppSettings[K]
 ): Promise<void> => {
   try {
-    const storageKey = `app_${key}`;
-    await AsyncStorage.setItem(storageKey, JSON.stringify(value));
+    await persistSetting(key, value);
   } catch (error) {
     console.error(
       `Error saving setting ${key}:`,
@@ -169,8 +178,15 @@ export const AppSettingsProvider = ({
   // Update a single setting
   const updateSetting = async <K extends keyof AppSettings>(
     key: K,
-    value: AppSettings[K]
+    value: AppSettings[K],
+    options?: UpdateSettingOptions
   ) => {
+    if (options?.requirePersistence) {
+      await persistSetting(key, value);
+      setSettings((prev) => ({ ...prev, [key]: value }));
+      return;
+    }
+    // Existing callers retain the optimistic update and best-effort save.
     setSettings((prev) => ({ ...prev, [key]: value }));
     await saveSetting(key, value);
   };

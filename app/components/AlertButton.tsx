@@ -41,6 +41,8 @@ import { ensureDeviceCredential } from "../utils/device-credential";
 import { endSession, wipeDeviceData } from "../utils/fresh-install-reset";
 import { useAuth } from "../utils/use-auth";
 import { useModal } from "../context/ModalContext";
+import { loadAlertLegalSupport } from "../../lib/plan/legal-support-store";
+import type { LegalSupportData } from "./LegalSupportForm";
 import * as Sentry from "@sentry/react-native";
 
 interface AlertButtonProps {
@@ -75,7 +77,7 @@ const AlertButton: React.FC<AlertButtonProps> = ({
   const [showCancelledModal, setShowCancelledModal] = useState(false);
   const pressTimer = useRef<NodeJS.Timeout | null>(null);
   const countdownTimer = useRef<NodeJS.Timeout | null>(null);
-  const signOutTimer = useRef<NodeJS.Timeout | null>(null);
+  const signOutTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Payload prepared and uploaded during the countdown, so the commit call is
   // small. Holds a promise because staging runs concurrently with the 3s the
@@ -272,10 +274,20 @@ const AlertButton: React.FC<AlertButtonProps> = ({
       // Add small delay to ensure modal renders
       await new Promise((resolve) => setTimeout(resolve, 100));
 
-      // Check if location sharing is enabled
-      const legalSupportDataStr = await SecureStore.getItemAsync(
-        "additionalLegalHelp"
-      );
+      // Only this optional adapter selects referral/location eligibility. The
+      // saved-message path below stays independent of new questionnaire data.
+      const legalSupportContext = await loadAlertLegalSupport();
+      let legalSupportData = legalSupportContext.data;
+      const saveResolvedLocation = async (data: LegalSupportData): Promise<boolean> => {
+        if (!await legalSupportContext.isCurrent()) return false;
+        if (legalSupportContext.source === "legacy") {
+          await SecureStore.setItemAsync("additionalLegalHelp", JSON.stringify(data));
+        }
+        // P6 intake remains encrypted. Coordinates exist only for this alert,
+        // and a withdrawal/session change during IO suppresses their use.
+        legalSupportData = data;
+        return legalSupportContext.isCurrent();
+      };
 
       let locationRetrievalPromise = null;
 
@@ -296,11 +308,10 @@ const AlertButton: React.FC<AlertButtonProps> = ({
         });
       }
 
-      if (legalSupportDataStr) {
-        const legalSupportData = JSON.parse(legalSupportDataStr);
+      if (legalSupportData && await legalSupportContext.isCurrent()) {
 
         // If location sharing is enabled, get current location
-        if (legalSupportData.enableLocationSharing) {
+        if (legalSupportData.enableLocationSharing && await legalSupportContext.isCurrent()) {
           try {
             // Get more detailed permission status first for iOS
             let { status } = await Location.getForegroundPermissionsAsync();
@@ -308,7 +319,8 @@ const AlertButton: React.FC<AlertButtonProps> = ({
             // On iOS, double-check permissions and request again if not determined
             if (
               Platform.OS === "ios" &&
-              status !== Location.PermissionStatus.GRANTED
+              status !== Location.PermissionStatus.GRANTED &&
+              await legalSupportContext.isCurrent()
             ) {
               const permResult =
                 await Location.requestForegroundPermissionsAsync();
@@ -329,11 +341,12 @@ const AlertButton: React.FC<AlertButtonProps> = ({
               }
             }
 
-            if (status === Location.PermissionStatus.GRANTED) {
+            if (status === Location.PermissionStatus.GRANTED && await legalSupportContext.isCurrent()) {
               // On iOS, try to pre-warm the location provider
               let quickLocationData = null;
               if (Platform.OS === "ios") {
                 try {
+                  if (!await legalSupportContext.isCurrent()) throw new Error("Legal support eligibility changed");
                   // Get a low-accuracy location first with a shorter timeout
                   const quickLocationPromise = Location.getCurrentPositionAsync(
                     {
@@ -371,10 +384,7 @@ const AlertButton: React.FC<AlertButtonProps> = ({
                   };
 
                   // Save the quick location immediately as a backup
-                  await SecureStore.setItemAsync(
-                    "additionalLegalHelp",
-                    JSON.stringify(tempLegalSupportData)
-                  );
+                  await saveResolvedLocation(tempLegalSupportData);
                 } catch (error) {
                   // iOS pre-warm error handling
                 }
@@ -383,6 +393,7 @@ const AlertButton: React.FC<AlertButtonProps> = ({
               // Start location retrieval in the background with timeout
               locationRetrievalPromise = (async () => {
                 try {
+                  if (!await legalSupportContext.isCurrent() || !legalSupportData) return false;
                   // Create a promise that will reject after 10 seconds
                   const locationTimeout = new Promise((_, reject) => {
                     setTimeout(
@@ -418,7 +429,6 @@ const AlertButton: React.FC<AlertButtonProps> = ({
                         accuracy:
                           quickLocationData.coords.accuracy ?? undefined,
                         timestamp: quickLocationData.timestamp,
-                        fallback: true, // Mark this as fallback data
                       };
                     } else {
                       throw locError; // Re-throw if we don't have fallback
@@ -426,18 +436,8 @@ const AlertButton: React.FC<AlertButtonProps> = ({
                   }
 
                   // Save updated data with location
-                  await SecureStore.setItemAsync(
-                    "additionalLegalHelp",
-                    JSON.stringify(legalSupportData)
-                  );
-
-                  // Verify the updated data was saved correctly
-                  const updatedData = await SecureStore.getItemAsync(
-                    "additionalLegalHelp"
-                  );
-                  const parsedUpdatedData = JSON.parse(updatedData || "{}");
-
-                  if (parsedUpdatedData.location) {
+                  const stillEligible = await saveResolvedLocation(legalSupportData);
+                  if (stillEligible && legalSupportData.location) {
                     return true;
                   } else {
                     return false;
@@ -484,20 +484,20 @@ const AlertButton: React.FC<AlertButtonProps> = ({
           );
 
           // Get the latest legal support data (includes location if available)
-          const latestLegalSupportDataStr = await SecureStore.getItemAsync(
-            "additionalLegalHelp"
-          );
+          const latestLegalSupportDataStr = legalSupportContext.source === "legacy"
+            ? await SecureStore.getItemAsync("additionalLegalHelp") : null;
           const latestLegalSupportData = latestLegalSupportDataStr
             ? JSON.parse(latestLegalSupportDataStr)
             : legalSupportData;
 
           // Send to NILRA API
-          const result = await sendIntakeToNilra(
-            latestLegalSupportData,
-            userId || undefined,
-            userPhoneNumber || undefined,
-            settings.language
-          );
+          const result = await legalSupportContext.isCurrent()
+            ? await sendIntakeToNilra(
+              latestLegalSupportData,
+              userId || undefined,
+              userPhoneNumber || undefined,
+              settings.language
+            ) : { success: true };
 
           if (!result.success) {
             // Log error but continue with alert process
@@ -526,6 +526,7 @@ const AlertButton: React.FC<AlertButtonProps> = ({
           }[];
         }[];
       } = { messages: [] };
+      let planReadFailed = false;
 
       // Load the emergency plan. This deliberately goes through the shared
       // loader rather than re-implementing format handling here: it knows every
@@ -536,6 +537,9 @@ const AlertButton: React.FC<AlertButtonProps> = ({
         modal.updateLoadingMessage("Preparing messages...");
         messagesData = await loadEmergencyPlanData();
       } catch (error) {
+        // A damaged plan is a failed delivery, never a healthy empty plan.
+        // The post-attempt wipe below still runs regardless of the outcome.
+        planReadFailed = true;
         Sentry.captureException(error, {
           tags: { component: "AlertButton", action: "load_plan" },
           level: "error",
@@ -576,9 +580,10 @@ const AlertButton: React.FC<AlertButtonProps> = ({
       // Read whatever location was resolved while the user was pressing.
       let location: AlertLocation | null = null;
       try {
-        const latest = await SecureStore.getItemAsync("additionalLegalHelp");
-        const parsed = latest ? JSON.parse(latest) : null;
-        if (parsed?.location?.latitude != null && parsed?.location?.longitude != null) {
+        const latest = legalSupportContext.source === "legacy"
+          ? await SecureStore.getItemAsync("additionalLegalHelp") : null;
+        const parsed = latest ? JSON.parse(latest) : legalSupportData;
+        if (await legalSupportContext.isCurrent() && parsed?.location?.latitude != null && parsed?.location?.longitude != null) {
           location = {
             lat: parsed.location.latitude,
             lng: parsed.location.longitude,
@@ -623,7 +628,7 @@ const AlertButton: React.FC<AlertButtonProps> = ({
             level: "error",
           });
         }
-      } else {
+      } else if (!planReadFailed) {
         // Nothing to send. Treat as handed off so the user is not told an
         // alert failed when there was never one to make.
         outcome = { ok: true, created: 0, deduped: 0 };

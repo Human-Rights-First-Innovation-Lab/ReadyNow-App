@@ -12,20 +12,20 @@
  */
 
 import React from "react";
-import { render, fireEvent, waitFor } from "@testing-library/react-native";
+import { render, fireEvent, waitFor, act } from "@testing-library/react-native";
 import TopicMessageSetup from "../topic-message-setup";
+import { MessageSetup as MockMessageSetup } from "../../../components/MessageSetup";
+import type { MessageData } from "../../../components/MessageSetup";
 import * as SecureStore from "expo-secure-store";
 
 // Mock expo-router
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
 const mockUseLocalSearchParams = jest.fn();
+const mockRouter = { push: mockPush, replace: mockReplace };
 
 jest.mock("expo-router", () => ({
-  useRouter: () => ({
-    push: mockPush,
-    replace: mockReplace,
-  }),
+  useRouter: () => mockRouter,
   useLocalSearchParams: () => mockUseLocalSearchParams(),
   Stack: {
     Screen: ({ children, options }: any) => children,
@@ -107,11 +107,12 @@ jest.mock("../../../translations", () => ({
 
 // Mock storage utils
 const mockLoadEmergencyPlanData = jest.fn();
-const mockSaveEmergencyPlanData = jest.fn();
+const mockMutateEmergencyPlanData = jest.fn();
+let mockCommittedMessages: MessageData[] = [];
 
 jest.mock("../../../utils/storage-utils", () => ({
   loadEmergencyPlanData: () => mockLoadEmergencyPlanData(),
-  saveEmergencyPlanData: (data: any) => mockSaveEmergencyPlanData(data),
+  mutateEmergencyPlanData: (updater: (latest: MessageData[]) => MessageData[]) => mockMutateEmergencyPlanData(updater),
 }));
 
 // Mock default messages
@@ -192,6 +193,7 @@ jest.mock("../../../components/Button", () => {
       {
         testID: `button-${props.text.toLowerCase().replace(/\s+/g, "-")}`,
         onPress: props.onPress,
+        disabled: props.disabled,
       },
       React.createElement(Text, null, props.text)
     );
@@ -214,7 +216,11 @@ describe("TopicMessageSetup Screen", () => {
     // Default mocks
     mockUseLocalSearchParams.mockReturnValue({ topicIndex: "0" });
     mockLoadEmergencyPlanData.mockResolvedValue({ messages: [] });
-    mockSaveEmergencyPlanData.mockResolvedValue(undefined);
+    mockCommittedMessages = [];
+    mockMutateEmergencyPlanData.mockReset().mockImplementation(async (updater: (latest: MessageData[]) => MessageData[]) => {
+      const latest = await mockLoadEmergencyPlanData();
+      mockCommittedMessages = updater(latest.messages);
+    });
     (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(
       JSON.stringify(["Pet Care"])
     );
@@ -243,8 +249,8 @@ describe("TopicMessageSetup Screen", () => {
       
       await waitFor(() => {
         expect(getByTestId("button-skip")).toBeTruthy();
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
-        expect(getByTestId("button-add-another-message")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeEnabled();
+        expect(getByTestId("button-add-another-message")).toBeEnabled();
       });
     });
 
@@ -293,20 +299,22 @@ describe("TopicMessageSetup Screen", () => {
       });
     });
 
-    it("handles error during load and redirects", async () => {
-      (SecureStore.getItemAsync as jest.Mock).mockRejectedValue(
-        new Error("Load failed")
-      );
+    it("shows a saved-plan read error and blocks save without replacing unreadable data", async () => {
+      mockLoadEmergencyPlanData.mockRejectedValue(new Error("Saved plan unreadable"));
       
       const consoleSpy = jest.spyOn(console, "error").mockImplementation();
       
-      render(<TopicMessageSetup />);
+      const { getByTestId, getByText, queryByText } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(mockReplace).toHaveBeenCalledWith(
-          "/screens/emergency-plan/additional-topics"
-        );
+        expect(getByText("Error saving your messages")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeDisabled();
       });
+      fireEvent.press(getByTestId("button-save-&-continue"));
+      expect(queryByText("Please feed my pet.")).toBeNull();
+      expect(mockMutateEmergencyPlanData).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(mockReplace).not.toHaveBeenCalled();
       
       consoleSpy.mockRestore();
     });
@@ -370,7 +378,7 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-add-another-message")).toBeTruthy();
+        expect(getByTestId("button-add-another-message")).toBeEnabled();
       });
       
       const addButton = getByTestId("button-add-another-message");
@@ -388,13 +396,13 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-add-another-message")).toBeTruthy();
+        expect(getByTestId("button-add-another-message")).toBeEnabled();
       });
       
       fireEvent.press(getByTestId("button-add-another-message"));
       
       // Component should still be rendered
-      expect(getByTestId("button-save-&-continue")).toBeTruthy();
+      expect(getByTestId("button-save-&-continue")).toBeEnabled();
     });
   });
 
@@ -526,14 +534,14 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeEnabled();
       });
       
       // With valid data, should not show error
       fireEvent.press(getByTestId("button-save-&-continue"));
       
       await waitFor(() => {
-        expect(mockSaveEmergencyPlanData).toHaveBeenCalled();
+        expect(mockMutateEmergencyPlanData).toHaveBeenCalled();
       });
     });
 
@@ -552,13 +560,13 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeEnabled();
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
       
       await waitFor(() => {
-        expect(mockSaveEmergencyPlanData).toHaveBeenCalled();
+        expect(mockMutateEmergencyPlanData).toHaveBeenCalled();
       });
     });
 
@@ -580,7 +588,7 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId, getByText } = render(<TopicMessageSetup />);
 
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeEnabled();
       });
 
       fireEvent.press(getByTestId("button-save-&-continue"));
@@ -595,7 +603,7 @@ describe("TopicMessageSetup Screen", () => {
         ).toBeTruthy();
       });
 
-      expect(mockSaveEmergencyPlanData).not.toHaveBeenCalled();
+      expect(mockMutateEmergencyPlanData).not.toHaveBeenCalled();
       expect(mockPush).not.toHaveBeenCalled();
     });
   });
@@ -620,13 +628,13 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeEnabled();
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
       
       await waitFor(() => {
-        expect(mockSaveEmergencyPlanData).toHaveBeenCalled();
+        expect(mockMutateEmergencyPlanData).toHaveBeenCalled();
         expect(mockPush).toHaveBeenCalledWith({
           pathname: "/screens/emergency-plan/topic-message-setup",
           params: { topicIndex: "1" },
@@ -653,7 +661,7 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeEnabled();
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
@@ -688,13 +696,13 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeEnabled();
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
       
       await waitFor(() => {
-        const savedData = mockSaveEmergencyPlanData.mock.calls[0][0];
+        const savedData = mockCommittedMessages;
         // Should include message with topic ID
         expect(savedData.some((msg: any) => msg.topic === "Child / Family Care")).toBe(true);
       });
@@ -730,20 +738,20 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeEnabled();
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
       
       await waitFor(() => {
-        const savedData = mockSaveEmergencyPlanData.mock.calls[0][0];
+        const savedData = mockCommittedMessages;
         // Should have messages from all topics
         expect(savedData.length).toBeGreaterThanOrEqual(3);
       });
     });
 
     it("shows error modal on save failure", async () => {
-      mockSaveEmergencyPlanData.mockRejectedValue(new Error("Save failed"));
+      mockMutateEmergencyPlanData.mockRejectedValue(new Error("Save failed"));
       mockLoadEmergencyPlanData.mockResolvedValue({
         messages: [
           {
@@ -760,7 +768,7 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeEnabled();
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
@@ -820,7 +828,7 @@ describe("TopicMessageSetup Screen", () => {
       
       fireEvent.press(getByTestId("button-skip"));
       
-      expect(mockSaveEmergencyPlanData).not.toHaveBeenCalled();
+      expect(mockMutateEmergencyPlanData).not.toHaveBeenCalled();
     });
   });
 
@@ -909,7 +917,7 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId, unmount } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeEnabled();
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
@@ -949,6 +957,49 @@ describe("TopicMessageSetup Screen", () => {
   });
 
   describe("Data Persistence", () => {
+    it("merges edits/deletions into the latest collection while retaining concurrent topic and unrelated messages", async () => {
+      const edited: MessageData = {
+        id: "pet-edit", topic: "Pet Care", message: "Old feeding instructions",
+        contacts: [{ id: "pet-contact", name: "Neighbor", phoneNumber: "5551111111" }],
+      };
+      const deleted: MessageData = {
+        id: "pet-delete", topic: "Pet Care", message: "Remove these old instructions",
+        contacts: [{ id: "old-contact", name: "Old Neighbor", phoneNumber: "5552222222" }],
+      };
+      const unrelated: MessageData = {
+        id: "work", topic: "Work Absences", message: "Initial work instructions",
+        contacts: [{ id: "boss", name: "Boss", phoneNumber: "5553333333" }],
+      };
+      mockLoadEmergencyPlanData.mockResolvedValue({ messages: [edited, deleted, unrelated] });
+      const concurrentTopic: MessageData = {
+        id: "pet-concurrent", topic: "Pet Care", message: "Concurrent new pet message",
+        contacts: [{ id: "new-contact", name: "New Neighbor", phoneNumber: "5554444444" }],
+      };
+      const latestUnrelated = { ...unrelated, message: "Concurrently revised work instructions" };
+      const newlyUnrelated: MessageData = {
+        id: "personal-concurrent", topic: "Personal", message: "Concurrent personal message",
+        contacts: [{ id: "friend", name: "Friend", phoneNumber: "5555555555" }],
+      };
+      const latest = [edited, deleted, latestUnrelated, concurrentTopic, newlyUnrelated];
+      mockMutateEmergencyPlanData.mockImplementationOnce(async (updater: (messages: MessageData[]) => MessageData[]) => {
+        mockCommittedMessages = updater(latest);
+      });
+      const { getByTestId } = render(<TopicMessageSetup />);
+      await waitFor(() => expect(getByTestId("button-save-&-continue")).toBeEnabled());
+      const replacement = { ...edited, message: "Updated exact instructions: mañana, 9:30." };
+      act(() => {
+        const props = jest.mocked(MockMessageSetup).mock.calls.find(([props]) => props.messageData.id === edited.id)![0];
+        props.onUpdate(replacement);
+      });
+      fireEvent.press(getByTestId("delete-message-pet-delete"));
+      fireEvent.press(getByTestId("modal-button-delete"));
+      fireEvent.press(getByTestId("button-save-&-continue"));
+      await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/screens/emergency-plan/review"));
+      expect(mockMutateEmergencyPlanData).toHaveBeenCalledTimes(1);
+      expect(mockCommittedMessages).toEqual([replacement, latestUnrelated, concurrentTopic, newlyUnrelated]);
+      expect(latest).toEqual([edited, deleted, latestUnrelated, concurrentTopic, newlyUnrelated]);
+    });
+
     it("filters out old messages for same topic when saving", async () => {
       (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(
         JSON.stringify(["Work Absences"])
@@ -976,14 +1027,14 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeEnabled();
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
       
       await waitFor(() => {
-        expect(mockSaveEmergencyPlanData).toHaveBeenCalled();
-        const savedData = mockSaveEmergencyPlanData.mock.calls[0][0];
+        expect(mockMutateEmergencyPlanData).toHaveBeenCalled();
+        const savedData = mockCommittedMessages;
         // Should preserve Other topic message
         expect(savedData.some((msg: any) => msg.id === "other-1")).toBe(true);
         // Should have Work Absences messages
@@ -1021,13 +1072,13 @@ describe("TopicMessageSetup Screen", () => {
       const { getByTestId } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(getByTestId("button-save-&-continue")).toBeTruthy();
+        expect(getByTestId("button-save-&-continue")).toBeEnabled();
       });
       
       fireEvent.press(getByTestId("button-save-&-continue"));
       
       await waitFor(() => {
-        const savedData = mockSaveEmergencyPlanData.mock.calls[0][0];
+        const savedData = mockCommittedMessages;
         // Should preserve other topic messages
         expect(savedData.some((msg: any) => msg.id === "1")).toBe(true);
         expect(savedData.some((msg: any) => msg.id === "2")).toBe(true);
@@ -1036,17 +1087,37 @@ describe("TopicMessageSetup Screen", () => {
   });
 
   describe("Edge Cases", () => {
-    it("handles invalid JSON in selected topics", async () => {
+    it("shows a recoverable error for invalid selected topics without a silent redirect or write", async () => {
       (SecureStore.getItemAsync as jest.Mock).mockResolvedValue("invalid json");
       
       const consoleSpy = jest.spyOn(console, "error").mockImplementation();
       
-      render(<TopicMessageSetup />);
+      const { getByTestId, queryByText } = render(<TopicMessageSetup />);
       
       await waitFor(() => {
-        expect(mockReplace).toHaveBeenCalled();
+        expect(consoleSpy).toHaveBeenCalledWith("Error loading topic data:", expect.any(String));
+        expect(getByTestId("modal-message").props.children).toBe("Error saving your messages");
       });
+      expect(queryByText("Loading...")).toBeNull();
+      expect(mockReplace).not.toHaveBeenCalled();
+      expect(mockMutateEmergencyPlanData).not.toHaveBeenCalled();
+      fireEvent.press(getByTestId("modal-button-ok"));
+      expect(mockReplace).toHaveBeenCalledWith("/screens/emergency-plan/additional-topics");
       
+      consoleSpy.mockRestore();
+    });
+
+    it("shows a topic metadata read failure before a label exists and lets the user return safely", async () => {
+      (SecureStore.getItemAsync as jest.Mock).mockRejectedValue(new Error("Synthetic topic metadata unavailable"));
+      const consoleSpy = jest.spyOn(console, "error").mockImplementation();
+      const { getByTestId, queryByTestId, queryByText } = render(<TopicMessageSetup />);
+      await waitFor(() => expect(getByTestId("modal-title").props.children).toBe("Error"));
+      expect(queryByText("Loading...")).toBeNull();
+      expect(queryByTestId("button-save-&-continue")).toBeNull();
+      expect(mockReplace).not.toHaveBeenCalled();
+      fireEvent.press(getByTestId("modal-button-ok"));
+      expect(mockReplace).toHaveBeenCalledWith("/screens/emergency-plan/additional-topics");
+      expect(mockMutateEmergencyPlanData).not.toHaveBeenCalled();
       consoleSpy.mockRestore();
     });
 

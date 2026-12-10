@@ -132,10 +132,14 @@ describe("AlertButton", () => {
     (sendIntakeToNilra as jest.Mock).mockResolvedValue({ success: true });
   });
 
-  afterEach(() => {
-    act(() => {
-      jest.runOnlyPendingTimers();
-    });
+  afterEach(async () => {
+    // Optional eligibility and native location reads add async boundaries.
+    // Drain their bounded fallback timers before restoring real timers, rather
+    // than leaving an alert continuation running after Jest tears down React.
+    for (let pass = 0; pass < 12; pass++) {
+      await act(async () => { jest.runOnlyPendingTimers(); });
+    }
+    jest.clearAllTimers();
     jest.useRealTimers();
   });
 

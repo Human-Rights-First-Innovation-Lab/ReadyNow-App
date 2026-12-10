@@ -13,8 +13,9 @@
  */
 
 import React from "react";
-import { render, fireEvent, waitFor } from "@testing-library/react-native";
+import { act, render, fireEvent, waitFor } from "@testing-library/react-native";
 import ReviewEmergencyPlan from "../review";
+import { MessageSetup } from "../../../components/MessageSetup";
 import * as SecureStore from "expo-secure-store";
 
 // Mock expo-router
@@ -104,12 +105,12 @@ jest.mock("../../../translations", () => ({
 // Mock storage utils
 const mockLoadEmergencyPlanData = jest.fn();
 const mockMigrateToNewFormat = jest.fn();
-const mockSaveEmergencyPlanData = jest.fn();
+const mockMutateEmergencyPlanData = jest.fn();
 
 jest.mock("../../../utils/storage-utils", () => ({
   loadEmergencyPlanData: () => mockLoadEmergencyPlanData(),
   migrateToNewFormat: () => mockMigrateToNewFormat(),
-  saveEmergencyPlanData: (data: any) => mockSaveEmergencyPlanData(data),
+  mutateEmergencyPlanData: (updater: any) => mockMutateEmergencyPlanData(updater),
 }));
 
 // Mock MessageSetup component
@@ -216,7 +217,7 @@ describe("ReviewEmergencyPlan Screen", () => {
     // Default mocks
     mockMigrateToNewFormat.mockResolvedValue(undefined);
     mockLoadEmergencyPlanData.mockResolvedValue({ messages: [] });
-    mockSaveEmergencyPlanData.mockResolvedValue(undefined);
+    mockMutateEmergencyPlanData.mockReset().mockResolvedValue(undefined);
     (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(null);
     (SecureStore.setItemAsync as jest.Mock).mockResolvedValue(undefined);
   });
@@ -239,10 +240,10 @@ describe("ReviewEmergencyPlan Screen", () => {
       });
     });
 
-    it("shows loading state initially", () => {
-      const { getByText } = render(<ReviewEmergencyPlan />);
-      
+    it("shows loading state initially", async () => {
+      const { getByText, queryByText } = render(<ReviewEmergencyPlan />);
       expect(getByText("Loading...")).toBeTruthy();
+      await waitFor(() => expect(queryByText("Loading...")).toBeNull());
     });
 
     it("renders save and continue button", async () => {
@@ -504,7 +505,7 @@ describe("ReviewEmergencyPlan Screen", () => {
         expect(queryByTestId("custom-modal")).toBeNull();
       });
       
-      expect(mockSaveEmergencyPlanData).not.toHaveBeenCalled();
+      expect(mockMutateEmergencyPlanData).not.toHaveBeenCalled();
     });
 
     it("deletes message when confirmed", async () => {
@@ -530,11 +531,17 @@ describe("ReviewEmergencyPlan Screen", () => {
       fireEvent.press(getByTestId("modal-button-delete"));
       
       await waitFor(() => {
-        expect(mockSaveEmergencyPlanData).toHaveBeenCalledWith(
-          expect.arrayContaining([
-            expect.objectContaining({ id: "2" }),
-          ])
-        );
+        expect(mockMutateEmergencyPlanData).toHaveBeenCalledWith(expect.any(Function));
+        const updater = mockMutateEmergencyPlanData.mock.calls[0][0];
+        const concurrent = { id: "concurrent", topic: "Other", message: "New", contacts: [] };
+        expect(updater([
+          { id: "1", topic: "Other", message: "Test 1", contacts: [] },
+          { id: "2", topic: "Pet Care", message: "Test 2", contacts: [] },
+          concurrent,
+        ])).toEqual([
+          { id: "2", topic: "Pet Care", message: "Test 2", contacts: [] },
+          concurrent,
+        ]);
       });
     });
 
@@ -544,7 +551,7 @@ describe("ReviewEmergencyPlan Screen", () => {
           { id: "1", topic: "Other", message: "Test", contacts: [] },
         ],
       });
-      mockSaveEmergencyPlanData.mockRejectedValue(new Error("Delete failed"));
+      mockMutateEmergencyPlanData.mockRejectedValue(new Error("Delete failed"));
       
       const consoleSpy = jest.spyOn(console, "error").mockImplementation();
       
@@ -779,6 +786,71 @@ describe("ReviewEmergencyPlan Screen", () => {
       
       consoleSpy.mockRestore();
     });
+  });
+
+  it("blocks Finish during a deletion and after a failed deletion until retry or cancellation", async () => {
+    const message = { id: "1", topic: "Other", message: "Original", contacts: [] };
+    mockLoadEmergencyPlanData.mockResolvedValue({ messages: [message] });
+    const { getByTestId, getAllByTestId, queryByText } = render(<ReviewEmergencyPlan />);
+    await waitFor(() => expect(getByTestId("message-1")).toBeTruthy());
+    let rejectDelete: ((error: Error) => void) | undefined;
+    mockMutateEmergencyPlanData.mockImplementationOnce(() => new Promise<void>((_, reject) => {
+      rejectDelete = reject;
+    }));
+    fireEvent.press(getByTestId("delete-message-1"));
+    fireEvent.press(getByTestId("modal-button-delete"));
+    fireEvent.press(getByTestId("button-save-&-continue"));
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalledWith("emergency_plan_completed", "true");
+    const log = jest.spyOn(console, "error").mockImplementation();
+    await act(async () => { rejectDelete?.(new Error("Delete failed")); });
+    fireEvent.press(getByTestId("button-save-&-continue"));
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalledWith("emergency_plan_completed", "true");
+    expect(queryByText("Plan Saved!")).toBeNull();
+    expect(getByTestId("message-1")).toBeTruthy();
+    fireEvent.press(getAllByTestId("modal-button-ok")[0]);
+    fireEvent.press(getByTestId("modal-button-cancel"));
+    fireEvent.press(getByTestId("button-save-&-continue"));
+    await waitFor(() => expect(SecureStore.setItemAsync).toHaveBeenCalledWith("emergency_plan_completed", "true"));
+    log.mockRestore();
+  });
+
+  it("waits for message edits to be saved before marking the plan complete", async () => {
+    const message = { id: "1", topic: "Other", message: "Original", contacts: [] };
+    mockLoadEmergencyPlanData.mockResolvedValue({ messages: [message] });
+    const { getByTestId, queryByText } = render(<ReviewEmergencyPlan />);
+    await waitFor(() => expect(getByTestId("message-1")).toBeTruthy());
+    const mockedMessageSetup = jest.mocked(MessageSetup);
+    const props = mockedMessageSetup.mock.calls[mockedMessageSetup.mock.calls.length - 1][0];
+    await act(async () => {
+      await props.onUpdate({ ...message, message: "Edited" });
+    });
+    let resolveSave: (() => void) | undefined;
+    mockMutateEmergencyPlanData.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      resolveSave = resolve;
+    }));
+    fireEvent.press(getByTestId("button-save-&-continue"));
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalledWith("emergency_plan_completed", "true");
+    expect(queryByText("Plan Saved!")).toBeNull();
+    await act(async () => { resolveSave?.(); });
+    await waitFor(() => expect(SecureStore.setItemAsync).toHaveBeenCalledWith("emergency_plan_completed", "true"));
+  });
+
+  it("does not mark the plan complete when edited message persistence fails", async () => {
+    const message = { id: "1", topic: "Other", message: "Original", contacts: [] };
+    mockLoadEmergencyPlanData.mockResolvedValue({ messages: [message] });
+    const { getByTestId, queryByText } = render(<ReviewEmergencyPlan />);
+    await waitFor(() => expect(getByTestId("message-1")).toBeTruthy());
+    const mockedMessageSetup = jest.mocked(MessageSetup);
+    const props = mockedMessageSetup.mock.calls[mockedMessageSetup.mock.calls.length - 1][0];
+    await act(async () => { await props.onUpdate({ ...message, message: "Edited" }); });
+    mockMutateEmergencyPlanData.mockRejectedValue(new Error("Save failed"));
+    const log = jest.spyOn(console, "error").mockImplementation();
+    fireEvent.press(getByTestId("button-save-&-continue"));
+    await waitFor(() => expect(log).toHaveBeenCalled());
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalledWith("emergency_plan_completed", "true");
+    expect(queryByText("Plan Saved!")).toBeNull();
+    expect(mockPush).not.toHaveBeenCalled();
+    log.mockRestore();
   });
 
   describe("Topic Name Translation", () => {

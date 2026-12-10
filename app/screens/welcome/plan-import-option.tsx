@@ -171,7 +171,7 @@ export default function PlanImportOptionPage() {
   const inputYRef = useRef(0);
 
   const handleCreateNewPlan = () => {
-    router.push("/screens/emergency-plan/legal-support-question");
+    router.push("/screens/emergency-plan/basic");
   };
 
   const handleImportPlan = async () => {

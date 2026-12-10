@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   ScrollView,
   Text,
@@ -12,7 +12,7 @@ import { Stack, useRouter } from "expo-router";
 import type { MessageData } from "../../components/MessageSetup";
 import {
   loadEmergencyPlanData,
-  saveEmergencyPlanData,
+  mutateEmergencyPlanData,
 } from "../../utils/storage-utils";
 import { getDefaultMessageByTopic } from "../../utils/default-messages";
 import Button from "../../components/Button";
@@ -26,6 +26,10 @@ export default function LegalSupportSetup() {
   const router = useRouter();
   const { showConfirm, showError } = useModal();
   const [messages, setMessages] = useState<MessageData[]>([]);
+  const loadedMessageIds = useRef(new Set<string>());
+  const [dataLoaded, setDataLoaded] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
   const { settings } = useAppSettings();
   const { t } = usePageTranslation("legal-support-setup", settings.language);
 
@@ -45,12 +49,16 @@ export default function LegalSupportSetup() {
   useEffect(() => {
     // Load existing data or initialize with a default message
     const loadData = async () => {
+      setDataLoaded(false);
       try {
         const { messages: loadedMessages } = await loadEmergencyPlanData();
         // Filter only legal support messages
         const legalMessages = loadedMessages.filter((msg) =>
-          msg.topic.includes("Legal Support")
+          msg.topic === "Legal Support"
         );
+
+        loadedMessageIds.current = new Set(legalMessages.map((message) => message.id));
+        setDataLoaded(true);
 
         if (legalMessages.length > 0) {
           setMessages(legalMessages);
@@ -63,12 +71,13 @@ export default function LegalSupportSetup() {
           "Error loading emergency plan data:",
           error instanceof Error ? error.message : String(error)
         );
-        // Initialize with a default message on error
-        setMessages([createDefaultMessage()]);
+        showError(t("errorSaving"));
       }
     };
 
     void loadData();
+    // Loading failures must never become a blank replacement plan.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [createDefaultMessage]);
 
   const handleUpdateMessage = (updatedMessage: MessageData) => {
@@ -100,22 +109,26 @@ export default function LegalSupportSetup() {
   };
 
   const handleSaveAndContinue = async () => {
+    if (!dataLoaded || savingRef.current) return;
+    savingRef.current = true;
+    setIsSaving(true);
     try {
-      // Load all existing messages
-      const { messages: existingMessages } = await loadEmergencyPlanData();
-
-      // Filter out any existing legal support messages (including translated ones)
-      const nonLegalMessages = existingMessages.filter(
-        (msg) =>
-          !msg.topic.includes("Legal Support") &&
-          !msg.topic.includes(t("legalSupport"))
-      );
-
-      // Combine with new legal support messages
-      const allMessages = [...nonLegalMessages, ...messages];
-
-      // Save all messages
-      await saveEmergencyPlanData(allMessages);
+      const savedMessages = messages.map((message) => ({
+        ...message,
+        contacts: message.contacts.map((contact) => ({ ...contact })),
+      }));
+      const originalIds = new Set(loadedMessageIds.current);
+      const replacements = new Map(savedMessages.map((message) => [message.id, message]));
+      // Only replace/delete messages this screen loaded. Concurrent additions survive.
+      await mutateEmergencyPlanData((latestMessages) => [
+        ...latestMessages.flatMap((message) => {
+          if (!originalIds.has(message.id)) return [message];
+          const replacement = replacements.get(message.id);
+          return replacement ? [replacement] : [];
+        }),
+        ...savedMessages.filter((message) => !originalIds.has(message.id)),
+      ]);
+      loadedMessageIds.current = new Set(savedMessages.map((message) => message.id));
 
       // Navigate to next screen (skip personal-messages-info)
       router.push("/screens/emergency-plan/personal-message-setup");
@@ -125,6 +138,9 @@ export default function LegalSupportSetup() {
         error instanceof Error ? error.message : String(error)
       );
       showError(t("errorSaving"));
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -182,6 +198,7 @@ export default function LegalSupportSetup() {
               <MessageSetup
                 key={message.id}
                 messageData={message}
+                readOnly={isSaving}
                 onUpdate={handleUpdateMessage}
                 onDelete={() => handleDeleteMessage(message.id)}
                 showDeleteButton={messages.length > 1}
@@ -190,12 +207,14 @@ export default function LegalSupportSetup() {
             <Button
               text={t("addDifferentMessage")}
               onPress={handleCreateAnotherMessage}
+              disabled={!dataLoaded || isSaving}
               style={{ backgroundColor: "#60646c" }}
               className="mb-4 rounded-3xl"
             />
             <View className="border-t border-gray-200 bg-white py-4">
               <Button
                 text={t("skip")}
+                disabled={isSaving}
                 onPress={() =>
                   router.push("/screens/emergency-plan/personal-message-setup")
                 }
@@ -208,6 +227,7 @@ export default function LegalSupportSetup() {
               <Button
                 text={t("saveAndContinue")}
                 onPress={handleSaveAndContinue}
+                disabled={!dataLoaded || isSaving}
                 style={{ backgroundColor: "#6776cc" }}
               />
             </View>

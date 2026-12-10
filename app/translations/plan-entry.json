@@ -1,0 +1,11 @@
+{
+  "en": { "error": "We couldn’t open your saved plan. Please try again.", "retry": "Try again" },
+  "es": { "error": "No pudimos abrir tu plan guardado. Inténtalo de nuevo.", "retry": "Intentar de nuevo" },
+  "kr": { "error": "저장된 계획을 열 수 없습니다. 다시 시도해 주세요.", "retry": "다시 시도" },
+  "fr": { "error": "Nous n’avons pas pu ouvrir votre plan enregistré. Veuillez réessayer.", "retry": "Réessayer" },
+  "ht": { "error": "Nou pa t kapab ouvri plan ou te anrejistre a. Tanpri eseye ankò.", "retry": "Eseye ankò" },
+  "zh": { "error": "无法打开您保存的计划。请重试。", "retry": "重试" },
+  "ar": { "error": "تعذر فتح خطتك المحفوظة. يرجى المحاولة مرة أخرى.", "retry": "حاول مرة أخرى" },
+  "dr": { "error": "طرح ذخیره‌شده شما باز نشد. لطفاً دوباره کوشش کنید.", "retry": "کوشش دوباره" },
+  "ps": { "error": "ستاسو خوندي شوی پلان خلاص نه شو. مهرباني وکړئ بیا هڅه وکړئ.", "retry": "بیا هڅه وکړئ" }
+}

@@ -2,6 +2,7 @@ import React from "react";
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
 
 import { MessageSetup, MessageData } from "../MessageSetup";
+import { loadEmergencyPlanData, saveEmergencyPlanData } from "../../utils/storage-utils";
 
 const mockShowAlert = jest.fn();
 const mockPickContact = jest.fn();
@@ -79,6 +80,30 @@ describe("MessageSetup - addFromDeviceContacts", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it("keeps edited fields in the parent draft without writing on blur or unmount", () => {
+    const onUpdate = jest.fn();
+    const { getByDisplayValue, unmount } = render(
+      <MessageSetup
+        messageData={{
+          ...baseMessageData,
+          contacts: [{ id: "contact-1", name: "Original", phoneNumber: "5551112222" }],
+        }}
+        onUpdate={onUpdate}
+      />
+    );
+
+    fireEvent.changeText(getByDisplayValue("Test message"), "Uncommitted draft");
+    fireEvent(getByDisplayValue("Uncommitted draft"), "blur");
+    fireEvent.changeText(getByDisplayValue("Original"), "Draft name");
+    fireEvent(getByDisplayValue("Draft name"), "blur");
+    fireEvent(getByDisplayValue("5551112222"), "blur");
+    unmount();
+
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ message: "Uncommitted draft" }));
+    expect(loadEmergencyPlanData).not.toHaveBeenCalled();
+    expect(saveEmergencyPlanData).not.toHaveBeenCalled();
   });
 
   it("fills an existing blank contact row when contact is picked", async () => {

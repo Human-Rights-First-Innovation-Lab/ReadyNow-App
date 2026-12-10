@@ -1,6 +1,7 @@
 import {
   encryptData,
   decryptData,
+  decryptDataReadOnly,
   getEncryptionKey,
   isAeadCiphertext,
   authenticateWithDeviceLock,
@@ -74,7 +75,44 @@ describe("Encryption Utils", () => {
     jest.clearAllMocks();
   });
 
+  describe("read-only advisory decryption", () => {
+    it("reads valid AEAD and legacy ciphertext without writing or creating a key", async () => {
+      jest.mocked(SecureStore.getItemAsync).mockImplementation(async key => key === AEAD_KEY_NAME ? makeStoredKey() : key === LEGACY_KEY_NAME ? "old-key" : null);
+      const encrypted = await encryptData("Exact private text 新しい行");
+      jest.mocked(SecureStore.setItemAsync).mockClear();
+      await expect(decryptDataReadOnly(encrypted)).resolves.toBe("Exact private text 新しい行");
+      await expect(decryptDataReadOnly(legacyXorEncrypt("Retired exact text", "old-key"))).resolves.toBe("Retired exact text");
+      expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+    });
+
+    it.each([null, "bad-key"])("fails closed for key %s without healing or replacing it", async key => {
+      jest.mocked(SecureStore.getItemAsync).mockResolvedValue(makeStoredKey());
+      const encrypted = await encryptData("Private text");
+      jest.mocked(SecureStore.setItemAsync).mockClear();
+      jest.mocked(SecureStore.getItemAsync).mockResolvedValue(key);
+      await expect(decryptDataReadOnly(encrypted)).rejects.toThrow();
+      expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+    });
+  });
+
   describe("getEncryptionKey", () => {
+    it("uses one initial key for overlapping legacy and draft encryptions", async () => {
+      const store = new Map<string, string>();
+      (SecureStore.getItemAsync as jest.Mock).mockImplementation(async (key: string) => store.get(key) ?? null);
+      (SecureStore.setItemAsync as jest.Mock).mockImplementation(async (key: string, value: string) => { store.set(key, value); });
+      const ciphertexts = await Promise.all([encryptData("First writer"), encryptData("Second writer")]);
+      await expect(Promise.all(ciphertexts.map(decryptData))).resolves.toEqual(["First writer", "Second writer"]);
+      expect((SecureStore.setItemAsync as jest.Mock).mock.calls.filter(([key]) => key === AEAD_KEY_NAME)).toHaveLength(1);
+    });
+
+    it("retries initialization after a failed key write instead of caching its rejection", async () => {
+      (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(null);
+      (SecureStore.setItemAsync as jest.Mock).mockRejectedValueOnce(new Error("Synthetic key write failure"));
+      await expect(getEncryptionKey()).rejects.toThrow("Synthetic key write failure");
+      (SecureStore.setItemAsync as jest.Mock).mockResolvedValue(undefined);
+      await expect(getEncryptionKey()).resolves.toHaveLength(32);
+    });
+
     it("returns the existing key as 32 bytes", async () => {
       (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(makeStoredKey());
 
@@ -399,6 +437,7 @@ describe("Encryption Utils", () => {
       expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith("has_legal_support");
       expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith("selected_additional_topics");
       expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith("additionalLegalHelp");
+      expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith("additionalLegalHelp_draft");
       expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith("emergency_data_format_version");
       expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith("user_phone_number");
       expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith("demo_modal_shown");

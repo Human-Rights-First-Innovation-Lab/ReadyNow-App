@@ -1,4 +1,6 @@
 import Auth0 from "react-native-auth0";
+import { decode as decodeBase64 } from "base-64";
+import { beginBasicPlanAccessTransition } from "../../lib/plan/basic-plan-access-fence";
 import * as SecureStore from "expo-secure-store";
 import { AUTH0_CONFIG, formatPhoneNumberForAuth0 } from "./auth-config";
 
@@ -49,6 +51,7 @@ export const requestSmsCode = async (phoneNumber: string): Promise<boolean> => {
  * Verify OTP code and complete authentication
  */
 export const verifyOtpCode = async (phoneNumber: string, code: string): Promise<UserInfo> => {
+  const endTransition = beginBasicPlanAccessTransition();
   try {
     const formattedNumber = formatPhoneNumberForAuth0(phoneNumber);
     
@@ -56,11 +59,31 @@ export const verifyOtpCode = async (phoneNumber: string, code: string): Promise<
     const credentials = await auth0.auth.loginWithSMS({
       phoneNumber: formattedNumber,
       code,
+      scope: "openid profile email",
     });
     
     if (!credentials.accessToken) {
       throw new Error("No access token received");
     }
+
+    // Resolve the authenticated subject before replacing any local identity.
+    // A failed lookup must never leave a new token paired with old USER_INFO.
+    const userInfo = await auth0.auth.userInfo({ token: credentials.accessToken });
+    if (typeof userInfo.sub !== "string" || !userInfo.sub.trim()) {
+      throw new Error("No authenticated account identifier received");
+    }
+    const appUserInfo: UserInfo = {
+      phone: formattedNumber,
+      isAuthenticated: true,
+      userId: userInfo.sub,
+      email: userInfo.email,
+      name: userInfo.name,
+    };
+
+    // USER_INFO is the local account binding. Remove it first: if any later
+    // native write fails, an old account cannot be associated with new tokens.
+    // Failure to remove it aborts before either token store is changed.
+    await SecureStore.deleteItemAsync(STORAGE_KEYS.USER_INFO);
 
     // Save tokens to secure storage
     await SecureStore.setItemAsync(STORAGE_KEYS.AUTH_TOKEN, credentials.accessToken);
@@ -83,18 +106,6 @@ export const verifyOtpCode = async (phoneNumber: string, code: string): Promise<
       );
     }
     
-    // Get user info
-    const userInfo = await auth0.auth.userInfo({ token: credentials.accessToken });
-    
-    // Format user info for our app
-    const appUserInfo: UserInfo = {
-      phone: formattedNumber,
-      isAuthenticated: true,
-      userId: userInfo.sub,
-      email: userInfo.email,
-      name: userInfo.name,
-    };
-    
     // Save user info to secure storage
     await SecureStore.setItemAsync(
       STORAGE_KEYS.USER_INFO, 
@@ -114,6 +125,8 @@ export const verifyOtpCode = async (phoneNumber: string, code: string): Promise<
     return appUserInfo;
   } catch (error) {
     throw new Error(error instanceof Error ? error.message : "Failed to verify code");
+  } finally {
+    endTransition();
   }
 };
 
@@ -142,6 +155,46 @@ export const getFreshAccessToken = async (): Promise<string | null> => {
       "Could not obtain a fresh access token:",
       error instanceof Error ? error.message : String(error)
     );
+    return null;
+  }
+};
+
+export interface NativeSessionIdentity {
+  accessToken: string;
+  subject: string;
+}
+
+const readIdTokenSubject = (idToken: unknown): string | null => {
+  if (typeof idToken !== "string") return null;
+  const segments = idToken.split(".");
+  if (segments.length !== 3 || segments.some(segment => !/^[A-Za-z0-9_-]+$/.test(segment))) return null;
+  try {
+    const payload = segments[1].replace(/-/g, "+").replace(/_/g, "/");
+    const binary = decodeBase64(payload + "=".repeat((4 - payload.length % 4) % 4));
+    const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    const claims: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (typeof claims !== "object" || claims === null || Array.isArray(claims) ||
+        !("sub" in claims) || typeof claims.sub !== "string" || !claims.sub.trim()) return null;
+    return claims.sub;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Read identity and fresh access token from the same native credential tuple.
+ * Auth0's credentials manager supplies the authenticated ID token; decoding its
+ * subject here is a consistency check, not an independent token verifier. New
+ * owned questionnaire access fails closed when older credentials have no ID
+ * token. Existing saved-plan/alert token consumers retain their old helper.
+ */
+export const getNativeSessionIdentity = async (): Promise<NativeSessionIdentity | null> => {
+  try {
+    const credentials = await auth0.credentialsManager.getCredentials();
+    const subject = readIdTokenSubject(credentials.idToken);
+    if (typeof credentials.accessToken !== "string" || !credentials.accessToken.trim() || !subject) return null;
+    return { accessToken: credentials.accessToken, subject };
+  } catch {
     return null;
   }
 };
@@ -200,6 +253,8 @@ const revokeRefreshToken = async (refreshToken: string): Promise<void> => {
  * before deletion.
  */
 export const clearLocalSession = async (): Promise<string | null> => {
+  const endTransition = beginBasicPlanAccessTransition();
+  try {
   let refreshToken: string | null = null;
 
   try {
@@ -241,6 +296,9 @@ export const clearLocalSession = async (): Promise<string | null> => {
   }
 
   return refreshToken;
+  } finally {
+    endTransition();
+  }
 };
 
 /**
